@@ -98,7 +98,7 @@
     message: '', sponsors: [], standingsExtra: true,
   });
 
-  TP.defaultPublic = () => ({ info: '', showScorers: true, showBracket: true, showSchedule: true, allowFollow: true, predictions: false, mvp: false, photos: false, showMenu: true, showStats: true, diplomaText: 'Félicitations !', signature: '' });
+  TP.defaultPublic = () => ({ info: '', showScorers: true, showBracket: true, showSchedule: true, allowFollow: true, predictions: false, mvp: false, photos: false, showMenu: true, showStats: true, diplomaText: 'Félicitations !', signature: '', theme: '' });
 
   TP.newState = (o) => {
     o = o || {};
@@ -174,6 +174,8 @@
     m.forfeit = side; m.status = 'done'; m.endedAt = now || Date.now(); m.sa = null; m.sb = null;
     return true;
   };
+  // Logo d'équipe : image en données (png/jpeg/webp) ou adresse https, sinon rien
+  TP.safeLogo = (v) => (typeof v === 'string' && v.length < 80000 && (/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v) || /^https:\/\/[^\s"'<>]+$/.test(v)) ? v : '');
   TP.team = (S, id) => (id ? S.teams.find((t) => t.id === id) || null : null);
   TP.tname = (S, id) => { const t = TP.team(S, id); return t ? t.name : '?'; };
   TP.match = (S, id) => S.matches.find((m) => m.id === id) || null;
@@ -922,6 +924,8 @@
       const m = TP.match(S, id); if (!m) return;
       const min = Math.floor(TP.clockMs(m, now) / 60000) + 1;
       m.events.push({ id: uid('v'), type, side, player: (player || '').slice(0, 40), pid: pid || null, min, ts: now });
+      const tid = side === 'a' ? m.a : m.b, red = type === 'red';
+      ev(S, { type: 'card', card: red ? 'red' : 'yellow', ts: now, matchId: id, title: red ? 'CARTON ROUGE' : 'CARTON JAUNE', sub: (player ? player + ' · ' : '') + min + '′', team: TP.tname(S, tid), color: red ? '#ef4444' : '#facc15', a: TP.sideName(S, m, 'a'), b: TP.sideName(S, m, 'b'), sa: m.sa || 0, sb: m.sb || 0 });
     },
     delEvent(S, id, evId) {
       const m = TP.match(S, id); if (!m) return;

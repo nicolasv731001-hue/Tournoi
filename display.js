@@ -19,13 +19,14 @@
     if (ls.length === 1) return { html: heroHTML(ls[0]) };
     return { html: head('En direct') + `<div class="livegrid" style="grid-template-columns:repeat(${ls.length > 4 ? 2 : 1},1fr)">${ls.slice(0, 8).map((m) => UI.mc(S, m, { now: now() })).join('')}</div>` };
   }
+  const logoOr = (id, c) => { const t = TP.team(S, id), lg = t && TP.safeLogo(t.logo); return lg ? `<img class="tl" src="${esc(lg)}" alt="">` : `<i style="background:${c}"></i>`; };
   function heroHTML(m) {
     const e = TP.effScore(m, S), col = (id) => { const t = TP.team(S, id); return t ? TP.safeColor(t.color) : '#64748b'; };
     const fld = S.settings.fields.length > 1 && m.field != null ? ' · ' + TP.fieldName(S, m.field) : '';
-    const evs = (m.events || []).filter((v) => v.type === 'goal').slice(-6).map((v) => `⚽ ${v.min}′ ${esc(v.player || (v.side === 'a' ? TP.sideName(S, m, 'a') : TP.sideName(S, m, 'b')))}`).join(' &nbsp; ');
+    const evs = (m.events || []).filter((v) => ['goal', 'yellow', 'red'].includes(v.type)).slice(-6).map((v) => `${v.type === 'goal' ? '⚽' : v.type === 'red' ? '🟥' : '🟨'} ${v.min}′ ${esc(v.player || (v.side === 'a' ? TP.sideName(S, m, 'a') : TP.sideName(S, m, 'b')))}`).join(' &nbsp; ');
     const live = m.status === 'live';
     return `<div class="hero"><div class="meta">${esc(TP.matchLabel(S, m))}${esc(fld)}</div>
-      <div class="row"><div class="t"><i style="background:${col(m.a)}"></i>${esc(TP.sideName(S, m, 'a'))}</div><div class="score"><span>${e[0]}</span><i>–</i><span>${e[1]}</span></div><div class="t"><i style="background:${col(m.b)}"></i>${esc(TP.sideName(S, m, 'b'))}</div></div>
+      <div class="row"><div class="t">${logoOr(m.a, col(m.a))}${esc(TP.sideName(S, m, 'a'))}</div><div class="score"><span>${e[0]}</span><i>–</i><span>${e[1]}</span></div><div class="t">${logoOr(m.b, col(m.b))}${esc(TP.sideName(S, m, 'b'))}</div></div>
       <div><div class="time">${live ? `<span data-clk="${m.id}">${TP.clockText(S, m, now())}</span> <small style="font-size:.4em">${esc(TP.periodLabel(S, m.clock.period) || '')}${m.clock.run ? '' : ' ⏸'}</small>` : m.status === 'done' ? 'Terminé' : TP.fmtT(m.t)}</div><div class="ev">${evs}</div></div></div>`;
   }
   function sceneStandings() {
@@ -216,6 +217,7 @@
     const color = ev.color || '#3b82f6';
     let h = '';
     if (ev.type === 'goal') h = `<div><div class="t1">${esc(ev.title)}</div><div class="t2">${esc(ev.team || '')}</div><div class="sc">${esc(ev.a)} ${ev.sa} – ${ev.sb} ${esc(ev.b)}</div><div class="t3">${esc(ev.sub || '')}</div></div>`;
+    else if (ev.type === 'card') h = `<div><div class="t1" style="font-size:7rem">${ev.card === 'red' ? '🟥' : '🟨'} ${esc(ev.title)}</div><div class="t2">${esc(ev.team || '')}</div><div class="t3" style="font-size:2.6rem">${esc(ev.sub || '')}</div></div>`;
     else if (ev.type === 'flash' || ev.type === 'announce') h = `<div><div class="t1" style="font-size:6rem">${esc(ev.title || '')}</div>${ev.sub ? `<div class="t2">${esc(ev.sub)}</div>` : ''}</div>`;
     else h = `<div><div class="t1" style="font-size:7rem">${esc(ev.title)}</div><div class="t2">${esc(ev.sub || '')}</div></div>`;
     const o = $('#ovl');

@@ -164,3 +164,18 @@ label.f { display: block; font-size: .82rem; color: var(--mut); font-weight: 600
 .stt b { display: block; font-family: var(--fh); font-size: 2rem; } .stt small { color: var(--mut); }
 .inb { display: flex; gap: .6em; align-items: center; flex-wrap: wrap; justify-content: space-between; }
 .badge { background: var(--live); color: #fff; border-radius: 999px; padding: 0 .5em; font-size: .75rem; margin-left: .3em; }
+
+.tlogo { width: 1.5em; height: 1.5em; object-fit: contain; border-radius: 4px; flex: none; vertical-align: middle; margin-right: .1em; }
+.hero .t img.tl { width: 8rem; height: 8rem; object-fit: contain; display: block; filter: drop-shadow(0 10px 30px #0008); }
+/* thèmes (écran, spectateurs) */
+[data-theme=day] { --bg:#eef2fa; --bg2:#fff; --panel:#fff; --panel2:#e8eefb; --line:#cfd8ec; --tx:#0f1a33; --mut:#5b6b8f; }
+[data-theme=stadium] { --bg:#06210f; --bg2:#0d3a1c; --panel:#0f3a1d; --panel2:#15502a; --line:#1f6b39; --tx:#f1fff5; --mut:#93c9a3; --acc:#22c55e; }
+[data-theme=flame] { --bg:#1a0707; --bg2:#33100f; --panel:#2a0e0d; --panel2:#3d1513; --line:#5e2320; --tx:#fff1ee; --mut:#d5978f; --acc:#ef4444; }
+[data-theme=gold] { --bg:#0a0a0a; --bg2:#1c1a12; --panel:#15130d; --panel2:#201d12; --line:#3b3520; --tx:#fff8e1; --mut:#b8a878; --acc:#f5b301; }
+[data-theme=ocean] { --bg:#04202b; --bg2:#08384a; --panel:#0a3142; --panel2:#0f4760; --line:#17627f; --tx:#e9fbff; --mut:#8fc3d4; --acc:#06b6d4; }
+[data-theme=royal] { --bg:#120a24; --bg2:#22124a; --panel:#1b0f3a; --panel2:#2a1760; --line:#40258a; --tx:#f5efff; --mut:#b5a3e0; --acc:#8b5cf6; }
+[data-theme=sunset] { --bg:#1f0d14; --bg2:#4a1a2c; --panel:#3a1423; --panel2:#52203a; --line:#7a3350; --tx:#fff1f4; --mut:#e0a3b4; --acc:#fb7185; }
+[data-theme=mint] { --bg:#effaf5; --bg2:#fff; --panel:#fff; --panel2:#dff5ec; --line:#b8e3d1; --tx:#0b2a1f; --mut:#4f7a68; --acc:#10b981; }
+[data-theme=sand] { --bg:#faf5ea; --bg2:#fff; --panel:#fffdf7; --panel2:#f3ead3; --line:#e0d2ae; --tx:#2b2412; --mut:#7d6f4a; --acc:#d97706; }
+[data-theme=mono] { --bg:#000; --bg2:#0a0a0a; --panel:#0f0f0f; --panel2:#1a1a1a; --line:#444; --tx:#fff; --mut:#bbb; --acc:#fff; }
+body[data-theme] { background: var(--bg); color: var(--tx); }

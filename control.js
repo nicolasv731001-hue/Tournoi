@@ -17,7 +17,7 @@
 
   const SCENES = { live: 'En direct', standings: 'Classements', next: 'Prochains matchs', results: 'Derniers résultats', bracket: 'Phase finale', scorers: 'Buteurs', qr: 'QR code', sponsors: 'Partenaires', message: 'Message', podium: 'Podium', menu: 'Buvette', wall: 'Mur de photos', mvp: 'Joueur du match', predictions: 'Pronostics', history: 'Palmarès' };
   const SOUNDS = [['horn', 'Corne de but'], ['whistle', 'Coup de sifflet'], ['beep', 'Bip'], ['chime', 'Carillon'], ['none', 'Aucun']];
-  const THEMES = [['night', 'Nuit (bleu)'], ['day', 'Jour (clair)'], ['stadium', 'Stade (vert)'], ['flame', 'Flamme (rouge)'], ['gold', 'Or & noir']];
+  const THEMES = [['night', 'Nuit (bleu)'], ['day', 'Jour (clair)'], ['stadium', 'Stade (vert)'], ['flame', 'Flamme (rouge)'], ['gold', 'Or & noir'], ['ocean', 'Océan (turquoise)'], ['royal', 'Royal (violet)'], ['sunset', 'Coucher de soleil (rose)'], ['mint', 'Menthe (clair)'], ['sand', 'Sable (clair)'], ['mono', 'Noir & blanc contrasté']];
 
   /* ============ Utilitaires ============ */
   const val = (p) => p.split('.').reduce((o, k) => (o == null ? o : o[k]), S);
@@ -151,6 +151,7 @@
     if (el.dataset && el.dataset.mf) return matchField(el);
     if (el.dataset && el.dataset.pen) return penField(el);
     if (el.dataset && el.dataset.pl) return playersField(el);
+    if (el.dataset && el.dataset.logo && el.files[0]) { const id = el.dataset.logo; return shrinkLogo(el.files[0]).then((v) => mutate((s) => { TP.team(s, id).logo = v; })).catch(() => UI.toast('Image illisible', 'bad')); }
     if (!el.dataset || el.dataset.p === undefined) return;
     const t = el.dataset.t;
     let v;
@@ -397,8 +398,30 @@
       <details style="margin-top:.7em"><summary class="mut" style="cursor:pointer">Coller une liste d’équipes</summary><textarea id="bulk" rows="5" placeholder="Une équipe par ligne (ou séparées par des virgules)" style="margin:.5em 0"></textarea><button class="btn" data-a="bulkTeams">Ajouter la liste</button></details>
       <div class="row" style="margin-top:.7em"><button class="btn sm" data-a="demo">+ 8 équipes de démo</button><button class="btn sm" data-a="shuffleSeeds" ${S.teams.length < 2 ? 'disabled' : ''}>🎲 Tirer les têtes de série au sort</button><button class="btn sm ghost" data-a="clearSeeds">Effacer les séries</button></div></div>`}
     <div class="card" style="margin-top:1em"><div class="trow h"><span></span><span>Équipe</span><span class="shortc">Code</span><span>Série</span><span>${manual ? 'Poule' : ''}</span><span></span></div>${rows || '<div class="empty">Aucune équipe pour l’instant.</div>'}</div>
-    ${S.teams.length ? `<h2 class="sec">🧑‍🤝‍🧑 Joueurs <small class="mut">un par ligne : « 10 Nom » — modifiable pendant le tournoi</small></h2><div class="grid g2">${S.teams.map((t) => `<div class="card"><h3>${UI.tm(S, t.id)}</h3><textarea data-pl="${t.id}" rows="5" placeholder="10 Martin&#10;7 Durand">${esc((t.players || []).map((p) => (p.num != null ? p.num + ' ' : '') + p.name).join('\n'))}</textarea>${S.settings.suspensions && started() ? (TP.suspensions(S, t.id, null).length ? `<small style="color:var(--bad)">Suspendus : ${TP.suspensions(S, t.id, null).map((x) => esc(x.name)).join(', ')}</small>` : '') : ''}</div>`).join('')}</div>` : ''}`;
+    ${S.teams.length ? `<h2 class="sec">🧑‍🤝‍🧑 Joueurs <small class="mut">un par ligne : « 10 Nom » — modifiable pendant le tournoi</small></h2><div class="grid g2">${S.teams.map((t) => `<div class="card"><h3>${UI.tm(S, t.id)}</h3>${logoCtl(t)}<textarea data-pl="${t.id}" rows="5" placeholder="10 Martin&#10;7 Durand">${esc((t.players || []).map((p) => (p.num != null ? p.num + ' ' : '') + p.name).join('\n'))}</textarea>${S.settings.suspensions && started() ? (TP.suspensions(S, t.id, null).length ? `<small style="color:var(--bad)">Suspendus : ${TP.suspensions(S, t.id, null).map((x) => esc(x.name)).join(', ')}</small>` : '') : ''}</div>`).join('')}</div>` : ''}`;
   }
+  function logoCtl(t) {
+    const lg = TP.safeLogo(t.logo);
+    return `<div class="row" style="margin-bottom:.5em;flex-wrap:wrap;gap:.4em">${lg ? `<img src="${esc(lg)}" alt="" style="height:2.4em;width:2.4em;object-fit:contain;border-radius:6px;background:#fff2">` : '<span class="mut">Pas de logo</span>'}<label class="btn sm" style="cursor:pointer">🖼 Logo…<input type="file" accept="image/*" data-logo="${t.id}" hidden></label><button class="btn sm ghost" data-a="logoUrl" data-id="${t.id}">🔗 Adresse</button>${lg ? `<button class="btn sm ghost" data-a="logoDel" data-id="${t.id}">✕</button>` : ''}</div>`;
+  }
+  function shrinkLogo(file) {
+    return new Promise((res, rej) => {
+      const img = new Image(), u = URL.createObjectURL(file);
+      img.onload = () => {
+        let size = 128, out = '';
+        for (let i = 0; i < 3; i++) {
+          const k = Math.min(1, size / Math.max(img.width, img.height)), c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k)); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          out = c.toDataURL('image/webp', 0.85); if (!/^data:image\/webp/.test(out)) out = c.toDataURL('image/png');
+          if (out.length < 40000) break; size = Math.round(size * 0.7);
+        }
+        URL.revokeObjectURL(u); res(out);
+      };
+      img.onerror = () => rej(new Error('image')); img.src = u;
+    });
+  }
+  A.logoUrl = async (d) => { const v = await ask('Logo de l’équipe', 'Adresse https:// de l’image', ''); if (v == null) return; if (v && !TP.safeLogo(v)) return UI.toast('Adresse invalide (https:// obligatoire)', 'warn'); mutate((s) => { TP.team(s, d.id).logo = v; }); };
+  A.logoDel = (d) => mutate((s) => { TP.team(s, d.id).logo = ''; });
   function playersField(el) {
     const txt = el.value, id = el.dataset.pl;
     mutate((s) => {
@@ -493,6 +516,7 @@
     h += sec('soc', '🎉 Public interactif',
       chk('public.predictions', '🔮 Pronostics + classement des pronostiqueurs') + num('settings.predExact', 'Points : score exact', { min: 0 }) + num('settings.predOutcome', 'Points : bon résultat', { min: 0 }) +
       chk('public.mvp', '⭐ Vote du joueur du match (nécessite les listes de joueurs)') + chk('public.photos', '📸 Mur de photos (les photos passent par l’onglet Demandes)') +
+      sel('public.theme', 'Thème de la page spectateurs', [['', 'Le même que l’écran projeté'], ...THEMES]) +
       chk('public.showMenu', '🍔 Afficher la buvette sur la page spectateurs') + chk('public.showStats', '📈 Afficher statistiques et palmarès') +
       txt('public.diplomaText', 'Texte des diplômes', { max: 120 }) + txt('public.signature', 'Signature des diplômes', { max: 80, ph: 'Le comité d’organisation' }));
     h += sec('menu', '🍔 Menu & buvette',

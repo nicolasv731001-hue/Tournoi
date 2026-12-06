@@ -330,4 +330,13 @@ ok('retards, échange et forfait', () => {
   const H = TP.hydrate(JSON.parse(JSON.stringify(S))); assert.deepStrictEqual(H.waits, {}); assert.strictEqual(H.shootout, null);
 });
 
+ok('cartons affichés comme les buts, logos sûrs', () => {
+  const S = mkState(4, { format: 'league' }); TP.start(S);
+  const m = S.matches.find((x) => !x.bye); TP.act.start(S, m.id, 1);
+  TP.act.card(S, m.id, 'a', 'red', 'Zed', 2, null);
+  assert.strictEqual(S.event.type, 'card'); assert.strictEqual(S.event.title, 'CARTON ROUGE'); assert.strictEqual(S.event.card, 'red');
+  assert.strictEqual(TP.safeLogo('javascript:alert(1)'), ''); assert.strictEqual(TP.safeLogo('http://x/y.png'), '');
+  assert.ok(TP.safeLogo('https://x.fr/a.png')); assert.ok(TP.safeLogo('data:image/png;base64,AAAA'));
+});
+
 console.log(`\n${n} tests OK`);

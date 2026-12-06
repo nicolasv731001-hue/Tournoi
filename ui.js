@@ -9,7 +9,8 @@
   UI.tm = (S, id, ph) => {
     const t = TP.team(S, id);
     if (!t) return `<span class="tm ph"><span class="nm">${esc(ph || 'À déterminer')}</span></span>`;
-    return `<span class="tm"><i class="dot" style="background:${TP.safeColor(t.color)}"></i><span class="nm">${esc(t.name)}</span></span>`;
+    const lg = TP.safeLogo(t.logo);
+    return `<span class="tm">${lg ? `<img class="tlogo" src="${esc(lg)}" alt="">` : `<i class="dot" style="background:${TP.safeColor(t.color)}"></i>`}<span class="nm">${esc(t.name)}</span></span>`;
   };
   UI.sideTm = (S, m, side) => {
     const id = side === 'a' ? m.a : m.b;

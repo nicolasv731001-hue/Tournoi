@@ -245,7 +245,7 @@ function pushCheck(t) {
   const ev = t.state.event;
   if (!ev || ev.id === t.lastEv) return;
   const first = t.lastEv === null; t.lastEv = ev.id;
-  if (first || !['goal', 'end', 'start'].includes(ev.type) || Date.now() - ev.ts > 20000) return;
+  if (first || !['goal', 'end', 'start', 'card'].includes(ev.type) || Date.now() - ev.ts > 20000) return;
   const m = TP.match(t.state, ev.matchId); if (!m) return;
   for (const [h, p] of Object.entries(t.push)) {
     if (!(p.teams || []).some((x) => x === m.a || x === m.b)) continue;

@@ -77,14 +77,15 @@
 
   /* ---------- Mon équipe, commentaires, alertes ---------- */
   function mine() {
-    if (!follow.length) return `<div class="card"><h3>⭐ Choisissez votre équipe</h3><div class="follow">${S.teams.map((t) => `<button data-f="${t.id}">☆ ${esc(t.name)}</button>`).join('')}</div></div>`;
-    let h = '';
+    const chooser = `<div class="card"><h3>⭐ Équipes suivies</h3><small class="mut">Touchez pour suivre ou ne plus suivre. Vous pouvez en choisir plusieurs.</small><div class="follow" style="margin-top:.5rem">${S.teams.map((t) => `<button class="${follow.includes(t.id) ? 'on' : ''}" data-f="${t.id}">${follow.includes(t.id) ? '⭐' : '☆'} ${esc(t.name)}</button>`).join('')}</div>${follow.length ? '<div style="margin-top:.6rem"><button class="btn sm ghost" data-unfollowall="1">✕ Ne plus rien suivre</button></div>' : ''}</div>`;
+    if (!follow.length) return chooser;
+    let h = chooser;
     follow.forEach((id) => {
       const t = TP.team(S, id); if (!t) return;
       const ms = S.matches.filter((m) => !m.bye && m.a && m.b && (m.a === id || m.b === id)).sort(TP.sortByTime);
       const nx = ms.find((m) => m.status !== 'done');
       const fieldName = (m) => (S.settings.fields.length > 1 && m.field != null ? ' · 📍 ' + esc(TP.fieldName(S, m.field)) : '');
-      h += `<div class="card"><h3>${UI.tm(S, id)}</h3>${nx ? `<div style="margin:.4rem 0"><b>${nx.status === 'live' ? '🔴 En cours' : '⏭ Prochain match'}</b> : ${esc(TP.fmtT(nx.t))}${fieldName(nx)}<br>${esc(TP.sideName(S, nx, 'a'))} – ${esc(TP.sideName(S, nx, 'b'))}</div>` : '<div class="mut">Plus de match à jouer pour le moment.</div>'}</div>`;
+      h += `<div class="card"><h3 style="display:flex;justify-content:space-between;gap:.5rem">${UI.tm(S, id)}<button class="btn sm ghost" data-f="${id}">Ne plus suivre</button></h3>${nx ? `<div style="margin:.4rem 0"><b>${nx.status === 'live' ? '🔴 En cours' : '⏭ Prochain match'}</b> : ${esc(TP.fmtT(nx.t))}${fieldName(nx)}<br>${esc(TP.sideName(S, nx, 'a'))} – ${esc(TP.sideName(S, nx, 'b'))}</div>` : '<div class="mut">Plus de match à jouer pour le moment.</div>'}</div>`;
       h += sect('Ses matchs', mcs(ms));
       const opp = [...new Set(ms.map((m) => (m.a === id ? m.b : m.a)))].filter(Boolean);
       if (opp.length) h += `<div class="card"><h3>Adversaires</h3>${opp.map((o) => `<div style="padding:.2rem 0">${UI.tm(S, o)}</div>`).join('')}</div>`;
@@ -177,6 +178,7 @@
       const r = await api('pred', { cid: CIDV, name, picks });
       if (r.ok) { myPred = { name, picks: Object.assign({}, myPred.picks, r.j.picks) }; UI.toast(`${r.j.saved} pronostic(s) enregistré(s) ✔`, 'ok'); loadSocial(); } else UI.toast(r.j.error || 'Erreur', 'bad');
     }
+    if (e.target.closest('[data-unfollowall]')) { follow = []; saveFollow(); pushSync(false); return render(); }
     if (e.target.closest('[data-pushon]')) return pushSync(true);
     if (e.target.closest('[data-install]')) { if (installEv) { installEv.prompt(); installEv = null; } else alert('Sur iPhone : touchez le bouton Partager puis « Sur l’écran d’accueil ». Sur Android : menu ⋮ puis « Installer l’application ».'); }
   });
@@ -189,6 +191,7 @@
   function render() {
     if (!S) return;
     UI.setAccent(S);
+    document.body.dataset.theme = S.public.theme || S.display.theme || 'night';
     document.title = S.meta.name + ' — en direct';
     $('#hd').innerHTML = `<div class="lg">${esc(S.meta.logo)}</div><div><h1>${esc(S.meta.name)}</h1><small>${esc([S.meta.subtitle, S.meta.location].filter(Boolean).join(' · ') || TP.STAGE_LABEL[TP.stage(S)])}</small></div><div class="sp"></div><span class="st-dot ${net && net.ok === false ? 'off' : ''}" title="connexion"></span>`;
     const T = tabs(); if (!T.some((t) => t[0] === tab)) tab = 'home';

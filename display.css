@@ -81,3 +81,4 @@ body.dsp.mouse { cursor: default; }
 .shoot { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 3rem; } .krow { display: grid; grid-template-columns: 22rem 1fr 6rem; align-items: center; gap: 1.5rem; font-family: var(--fh); }
 .kn { font-size: 3.4rem; font-weight: 800; text-transform: uppercase; } .kt { font-size: 6rem; font-weight: 800; text-align: center; } .ks { display: flex; gap: 1rem; flex-wrap: wrap; }
 .kick { width: 5.5rem; height: 5.5rem; border-radius: 50%; border: .25rem solid var(--line); display: grid; place-items: center; font-size: 3rem; } .kick.ok { background: #14532d; border-color: var(--ok); } .kick.ko { background: #7f1d1d; border-color: var(--bad); color: #fff; }
+.hero .t img.tl { width: 7rem; height: 7rem; }
