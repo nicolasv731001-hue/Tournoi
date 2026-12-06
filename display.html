@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Affichage — Tournoi Pro</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📺</text></svg>">
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/display.css">
+</head>
+<body class="dsp">
+<div id="boot" class="empty" style="padding-top:30vh"><b>⏳</b>Connexion…</div>
+<div id="app" hidden>
+  <header id="hd"></header>
+  <main id="stage"></main>
+  <div id="tick"></div>
+  <div id="corner"></div>
+</div>
+<div id="ovl" hidden></div>
+<canvas id="fx"></canvas>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="/engine.js"></script>
+<script src="/ui.js"></script>
+<script src="/display.js"></script>
+</body>
+</html>

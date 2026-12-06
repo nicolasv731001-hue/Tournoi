@@ -1,0 +1,730 @@
+/* Tournoi Pro — écran de contrôle (animateur) */
+(function () {
+  'use strict';
+  const $ = (s, r) => (r || document).querySelector(s);
+  const esc = TP.esc;
+  const ID = location.pathname.split('/')[2];
+  const CID = TP.uid('c');
+  let S = null, token = null, net = null;
+  let tab = localStorage.getItem('tp_tab') || 'live';
+  let conn = 'off', pres = { control: 0, display: 0, watch: 0 };
+  let dirty = false, inflight = false, saveTimer = null, lanInfo = null, tickTimer = null;
+  const hist = [], redo = [];
+  const openSec = new Set(['gen']);
+  const mf = { stage: 'all', group: 'all', status: 'all', q: '' };
+  const now = () => (net ? net.now() : Date.now());
+  const A = {};
+
+  const SCENES = { live: 'En direct', standings: 'Classements', next: 'Prochains matchs', results: 'Derniers résultats', bracket: 'Phase finale', scorers: 'Buteurs', qr: 'QR code', sponsors: 'Partenaires', message: 'Message', podium: 'Podium' };
+  const THEMES = [['night', 'Nuit (bleu)'], ['day', 'Jour (clair)'], ['stadium', 'Stade (vert)'], ['flame', 'Flamme (rouge)'], ['gold', 'Or & noir']];
+
+  /* ============ Utilitaires ============ */
+  const val = (p) => p.split('.').reduce((o, k) => (o == null ? o : o[k]), S);
+  function setPath(o, p, v) { const k = p.split('.'); let t = o; for (let i = 0; i < k.length - 1; i++) { if (t[k[i]] == null) t[k[i]] = {}; t = t[k[i]]; } t[k[k.length - 1]] = v; }
+  const getM = (id) => TP.match(S, id);
+  const unit = () => (TP.SPORTS[S.meta.sport] || TP.SPORTS.custom).unit;
+  const ptsButtons = () => ({ basket: [1, 2, 3], rugby: [2, 3, 5, 7] }[S.meta.sport] || [1]);
+  const started = () => S.phase !== 'setup';
+  const download = (name, text, mime) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: mime || 'text/plain' })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); };
+  const fatal = (title, msg) => { document.body.innerHTML = `<div class="empty" style="padding-top:18vh"><b>⚠️</b><h2>${esc(title)}</h2><p>${esc(msg || '')}</p><p style="margin-top:1em"><a class="btn" href="/">← Accueil</a></p></div>`; };
+
+  function modal(html) {
+    closeModal();
+    const bg = document.createElement('div');
+    bg.className = 'modal-bg';
+    bg.innerHTML = `<div class="modal">${html}</div>`;
+    bg.addEventListener('mousedown', (e) => { if (e.target === bg) closeModal(); });
+    document.body.appendChild(bg);
+    return bg.firstChild;
+  }
+  function closeModal() { document.querySelectorAll('.modal-bg').forEach((n) => n.remove()); }
+  function ask(title, label, value, list) {
+    return new Promise((res) => {
+      const dl = list && list.length ? `<datalist id="askl">${list.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>` : '';
+      const m = modal(`<h3>${esc(title)}</h3><div class="fld"><label class="f">${esc(label)}</label><input type="text" id="askv" value="${esc(value || '')}" maxlength="40" ${dl ? 'list="askl"' : ''} autocomplete="off">${dl}</div><div class="acts"><button class="btn ghost" id="askc">Annuler</button><button class="btn pri" id="asko">OK</button></div>`);
+      const i = m.querySelector('#askv');
+      i.focus(); i.select();
+      const done = (v) => { closeModal(); res(v); };
+      m.querySelector('#asko').onclick = () => done(i.value.trim());
+      m.querySelector('#askc').onclick = () => done(null);
+      i.addEventListener('keydown', (e) => { if (e.key === 'Enter') done(i.value.trim()); if (e.key === 'Escape') done(null); });
+    });
+  }
+
+  /* ============ État, historique, synchronisation ============ */
+  function persistLocal() { try { localStorage.setItem('tp_state_' + ID, JSON.stringify(S)); } catch (e) { /* quota */ } }
+
+  function mutate(fn, o) {
+    o = o || {};
+    const before = JSON.stringify(S);
+    const r = fn(S);
+    if (S.ties && S.ties.length) {
+      const reset = TP.refreshKO(S);
+      if (reset.length) UI.toast(`${reset.length} match(s) de la suite remis à zéro (résultat modifié en amont)`, 'warn', 5000);
+    }
+    const after = JSON.stringify(S);
+    if (after === before) return r;
+    if (!o.noHist) { hist.push(before); if (hist.length > 60) hist.shift(); redo.length = 0; }
+    persistLocal(); scheduleSave(); render();
+    return r;
+  }
+
+  function scheduleSave() { dirty = true; setConn('saving'); clearTimeout(saveTimer); saveTimer = setTimeout(flush, 150); }
+  async function flush() {
+    if (inflight) return;
+    inflight = true;
+    const body = JSON.stringify(S);
+    try {
+      const r = await fetch('/api/t/' + ID, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Token': token, 'X-Client': CID }, body });
+      if (r.status === 403 || r.status === 401) return fatal('Clé de contrôle refusée', 'Ouvrez le lien de contrôle complet (avec la clé) fourni à la création du tournoi.');
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      dirty = JSON.stringify(S) !== body;
+      setConn(dirty ? 'saving' : 'ok');
+    } catch (e) { setConn('off'); clearTimeout(saveTimer); saveTimer = setTimeout(flush, 3000); }
+    finally { inflight = false; if (dirty && conn !== 'off') { clearTimeout(saveTimer); saveTimer = setTimeout(flush, 100); } }
+  }
+  function setConn(c) { if (conn !== c) { conn = c; updateHeader(); } }
+
+  A.undo = () => { if (!hist.length) return; redo.push(JSON.stringify(S)); S = JSON.parse(hist.pop()); persistLocal(); scheduleSave(); render(); };
+  A.redo = () => { if (!redo.length) return; hist.push(JSON.stringify(S)); S = JSON.parse(redo.pop()); persistLocal(); scheduleSave(); render(); };
+
+  /* ============ En-tête ============ */
+  function visibleTabs() {
+    const x = S.settings;
+    const t = [['live', '🎙️', 'Direct'], ['teams', '👥', 'Équipes'], ['settings', '⚙️', 'Paramètres'], ['matches', '📅', 'Matchs'], ['tables', '📊', 'Classements']];
+    if (x.format === 'ko' || (x.format === 'groups' && x.koEnabled)) t.push(['bracket', '🏆', 'Phase finale']);
+    t.push(['display', '📺', 'Affichage'], ['share', '🔗', 'Partage'], ['data', '💾', 'Données']);
+    return t;
+  }
+  function buildHeader() {
+    $('#top').innerHTML = `<div class="r1"><input class="nm-input" id="hName" data-p="meta.name" data-t="str" maxlength="60" aria-label="Nom du tournoi"><span class="chip" id="hStage"></span><span id="hConn"></span><span class="chip" id="hPres" title="Spectateurs · écrans d’affichage connectés"></span><span class="sp"></span><button class="btn sm" id="hUndo" data-a="undo" title="Annuler la dernière modification">↶</button><button class="btn sm" id="hRedo" data-a="redo" title="Rétablir">↷</button><button class="btn sm pri" data-a="openDisplay">📺 Ouvrir l’écran</button></div><nav class="tabs" id="hTabs"></nav>`;
+  }
+  function updateHeader() {
+    if (!S) return;
+    const nm = $('#hName');
+    if (nm && document.activeElement !== nm) nm.value = S.meta.name;
+    $('#hStage').textContent = TP.STAGE_LABEL[TP.stage(S)];
+    $('#hConn').innerHTML = conn === 'ok' ? '<span class="chip ok">● En ligne</span>' : conn === 'saving' ? '<span class="chip warn">⟳ Envoi…</span>' : '<span class="chip bad">⚠ Hors ligne — modifications gardées</span>';
+    $('#hPres').textContent = `👥 ${pres.watch} · 📺 ${pres.display}`;
+    $('#hUndo').disabled = !hist.length; $('#hRedo').disabled = !redo.length;
+    $('#hTabs').innerHTML = visibleTabs().map(([k, i, l]) => `<button class="tab ${tab === k ? 'on' : ''}" data-a="tab" data-v="${k}">${i} ${l}</button>`).join('');
+    document.title = S.meta.name + ' — Contrôle';
+  }
+  A.tab = (d) => { tab = d.v; localStorage.setItem('tp_tab', tab); window.scrollTo(0, 0); render(); };
+  A.openDisplay = () => window.open('/d/' + ID, 'tp_display_' + ID);
+
+  /* ============ Champs de formulaire génériques ============ */
+  const fld = (label, html, hint) => `<div class="fld"><label class="f">${label}</label>${html}${hint ? `<div class="hint">${hint}</div>` : ''}</div>`;
+  const dis = (o) => (o && o.dis ? 'disabled' : '');
+  const num = (p, label, o) => { o = o || {}; return fld(label, `<input type="number" data-p="${p}" data-t="${o.f ? 'float' : 'int'}" value="${esc(val(p))}" ${o.min != null ? `min="${o.min}"` : ''} ${o.max != null ? `max="${o.max}"` : ''} ${o.step ? `step="${o.step}"` : ''} ${dis(o)}>`, o.h); };
+  const txt = (p, label, o) => { o = o || {}; return fld(label, `<input type="text" data-p="${p}" data-t="str" value="${esc(val(p) || '')}" ${o.ph ? `placeholder="${esc(o.ph)}"` : ''} maxlength="${o.max || 80}" ${dis(o)}>`, o.h); };
+  const chk = (p, label, o) => { o = o || {}; return `<div class="fld"><label class="sw"><span>${label}</span><input type="checkbox" data-p="${p}" data-t="bool" ${val(p) ? 'checked' : ''} ${dis(o)}></label>${o.h ? `<div class="hint">${o.h}</div>` : ''}</div>`; };
+  const sel = (p, label, opts, o) => { o = o || {}; return fld(label, `<select data-p="${p}" data-t="${o.t || 'str'}" ${o.hook ? `data-h="${o.hook}"` : ''} ${dis(o)}>${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(val(p)) === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`, o.h); };
+  const area = (p, label, o) => { o = o || {}; return fld(label, `<textarea data-p="${p}" data-t="${o.lines ? 'lines' : 'str'}" rows="${o.rows || 3}" ${o.ph ? `placeholder="${esc(o.ph)}"` : ''}>${esc(o.lines ? (val(p) || []).join('\n') : val(p) || '')}</textarea>`, o.h); };
+  const color = (p, label) => fld(label, `<input type="color" data-p="${p}" data-t="str" value="${esc(TP.safeColor(val(p)))}">`);
+
+  const HOOK = {
+    sport(s, v) {
+      const old = Object.values(TP.SPORTS).map((x) => x.icon);
+      TP.applySport(s.settings, v);
+      if (!s.meta.logo || old.includes(s.meta.logo)) s.meta.logo = TP.SPORTS[v].icon;
+    },
+    format(s, v) {
+      if (v === 'league') { s.settings.nbGroups = 1; s.settings.koEnabled = false; }
+      else if (v === 'groups') { if (s.settings.nbGroups < 2) s.settings.nbGroups = 2; s.settings.koEnabled = true; }
+      if (v === 'ko') s.settings.koEnabled = true;
+    },
+    fields(s) { if (!s.settings.fields.length) s.settings.fields = ['Terrain 1']; },
+    upper(s, v, c) { setPath(s, c.path, String(v).toUpperCase().slice(0, 4)); },
+    tname(s, v, c) {
+      const i = +c.path.split('.')[1];
+      if (!v.trim() || s.teams.some((t, j) => j !== i && t.name.toLowerCase() === v.trim().toLowerCase())) { setPath(s, c.path, c.old); UI.toast('Nom vide ou déjà utilisé', 'warn'); }
+      else setPath(s, c.path, v.trim());
+    },
+  };
+
+  document.addEventListener('change', (e) => {
+    const el = e.target;
+    if (el.id === 'imp') return importFile(el);
+    if (el.dataset && el.dataset.mfilter) { mf[el.dataset.mfilter] = el.value; return render(); }
+    if (el.dataset && el.dataset.mf) return matchField(el);
+    if (el.dataset && el.dataset.pen) return penField(el);
+    if (!el.dataset || el.dataset.p === undefined) return;
+    const t = el.dataset.t;
+    let v;
+    if (t === 'bool') v = el.checked;
+    else if (t === 'int' || t === 'float') {
+      v = t === 'int' ? parseInt(el.value, 10) : parseFloat(String(el.value).replace(',', '.'));
+      if (isNaN(v)) v = 0;
+      if (el.min !== '' && v < +el.min) v = +el.min;
+      if (el.max !== '' && v > +el.max) v = +el.max;
+    } else if (t === 'lines') v = el.value.split('\n').map((s) => s.trim()).filter(Boolean);
+    else v = el.value;
+    const path = el.dataset.p, old = val(path);
+    mutate((s) => { setPath(s, path, v); const h = el.dataset.h; if (h && HOOK[h]) HOOK[h](s, v, { path, old }); });
+  });
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-a]');
+    if (!el || el.disabled) return;
+    const f = A[el.dataset.a];
+    if (f) f(el.dataset, el, e);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.id === 'newTeam') { e.preventDefault(); A.addTeam(); }
+    if (e.key === 'Escape') closeModal();
+  });
+  document.addEventListener('toggle', (e) => { const d = e.target; if (d.dataset && d.dataset.sec) d.open ? openSec.add(d.dataset.sec) : openSec.delete(d.dataset.sec); }, true);
+  document.addEventListener('input', (e) => { if (e.target.dataset && e.target.dataset.mfilter === 'q') { mf.q = e.target.value; clearTimeout(A._q); A._q = setTimeout(() => { render(); const q = $('[data-mfilter=q]'); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 250); } });
+
+  /* ============ Onglet : Direct ============ */
+  function estimate() {
+    const c = TP.clone(S);
+    const r = TP.start(c);
+    if (!r.ok) return null;
+    const x = S.settings;
+    let koM = 0;
+    if (x.format === 'groups' && x.koEnabled) { const q = x.nbGroups * x.qualPerGroup + x.wildcards; if (q >= 2) koM = (q - 1) * x.koLegs + (x.placement !== 'none' && q >= 4 ? 1 : 0); }
+    const ts = c.matches.filter((m) => m.t != null).map((m) => m.t);
+    return { n: c.matches.length, koM, end: ts.length ? Math.max(...ts) + x.matchMin : null };
+  }
+
+  function setupView() {
+    const errs = TP.validateStart(S), est = errs.length ? null : estimate(), x = S.settings;
+    const fmtLabel = TP.FORMATS[x.format];
+    return `<div class="stage"><div><h3>Préparation du tournoi</h3><small class="mut">${esc(fmtLabel)} · ${esc(TP.SPORTS[S.meta.sport].label)}</small></div><span class="sp"></span><button class="btn pri lg" data-a="start" ${errs.length ? 'disabled' : ''}>🚀 Lancer le tournoi</button></div>
+    <div class="grid g2" style="margin-top:1em">
+      <div class="card"><h3>Check-list</h3>
+        <div class="col">
+          <div>${S.teams.length >= 2 ? '✅' : '⬜'} <b>${S.teams.length}</b> équipe(s) inscrite(s) <a href="#" data-a="tab" data-v="teams">Gérer</a></div>
+          <div>✅ Format : ${esc(fmtLabel)} <a href="#" data-a="tab" data-v="settings">Paramètres</a></div>
+          ${est ? `<div>✅ ${est.n} match(s) à jouer${est.koM ? ` + environ ${est.koM} en phase finale` : ''}${est.end != null ? ` · fin de la 1re phase vers <b>${TP.fmtT(est.end)}</b>` : ''}</div>` : ''}
+          ${errs.map((e) => `<div class="chip bad" style="align-self:flex-start">⚠ ${esc(e)}</div>`).join('')}
+        </div>
+        ${!S.teams.length ? '<div class="row" style="margin-top:.8em"><button class="btn" data-a="demo">Ajouter 8 équipes de démo</button></div>' : ''}
+      </div>
+      <div class="card"><h3>Écrans</h3><div class="col">
+        <div>📺 Écran d’affichage : <a href="/d/${ID}" target="_blank">ouvrir</a> ${pres.display ? '<span class="chip ok">connecté</span>' : '<span class="chip">non connecté</span>'}</div>
+        <div>📱 Spectateurs : code <b>${ID}</b> <a href="#" data-a="tab" data-v="share">QR code</a></div>
+        <div class="mut" style="font-size:.9rem">Le tournoi n’apparaît côté public qu’avec son nom et ses équipes tant qu’il n’est pas lancé.</div>
+      </div></div>
+    </div>`;
+  }
+
+  function stageBanner() {
+    const st = TP.stage(S), p = TP.progress(S), pct = p.total ? Math.round((p.done / p.total) * 100) : 0, x = S.settings;
+    if (st === 'done') {
+      const c = TP.champion(S);
+      return `<div class="stage done"><div><h3>🏆 Tournoi terminé</h3>${c ? `<div style="font-size:1.4rem;font-weight:700">Champion : ${esc(TP.tname(S, c))}</div>` : ''}</div><span class="sp"></span><button class="btn pri" data-a="showPodium">📺 Afficher le podium</button></div>`;
+    }
+    let cta = '';
+    if (st === 'groups' && x.format === 'groups' && x.koEnabled) {
+      const rem = S.matches.filter((m) => m.stage === 'group' && m.status !== 'done').length;
+      cta = rem === 0 ? '<button class="btn pri lg" data-a="genKO">🏆 Générer la phase finale</button>' : `<span class="mut">${rem} match(s) de poule restant(s)</span><button class="btn sm" data-a="genKO" data-force="1">Générer quand même…</button>`;
+    } else if (S.swiss && S.swiss.round < S.swiss.total) {
+      const fin = S.matches.filter((m) => m.stage === 'swiss' && m.round === S.swiss.round).every((m) => m.status === 'done');
+      cta = `<button class="btn pri lg" data-a="swissNext" ${fin ? '' : 'disabled'}>➡ Générer la ronde ${S.swiss.round + 1}/${S.swiss.total}</button>`;
+    }
+    return `<div class="stage"><div><h3>${esc(TP.STAGE_LABEL[st])}${S.swiss ? ` · ronde ${S.swiss.round}/${S.swiss.total}` : ''}</h3><small class="mut">${p.done}/${p.total} matchs terminés</small></div><div class="grow" style="min-width:8em"><div class="bar"><i style="width:${pct}%"></i></div></div>${cta}</div>`;
+  }
+
+  function sceneQuick() {
+    const d = S.display;
+    const sc = [['auto', '🔄 Auto'], ['live', 'Direct'], ['standings', 'Classements'], ['next', 'Prochains'], ['results', 'Résultats'], ['bracket', 'Tableau'], ['qr', 'QR code'], ['message', 'Message']];
+    const cur = d.mode === 'auto' ? 'auto' : d.mode === 'pin' ? d.scene : '';
+    return `<div class="row" style="margin-top:1em"><b>📺 Écran :</b><div class="seg">${sc.map(([k, l]) => `<button class="${cur === k ? 'on' : ''}" data-a="scene" data-v="${k}">${l}</button>`).join('')}</div>${d.mode === 'match' ? '<span class="chip live">Match en plein écran</span> <button class="btn sm" data-a="scene" data-v="auto">Retour auto</button>' : ''}</div>`;
+  }
+
+  const evIcon = { goal: '⚽', yellow: '🟨', red: '🟥' };
+  function liveCard(m) {
+    const x = S.settings, pb = ptsButtons(), e = TP.effScore(m, S), now0 = now();
+    const side = (sd) => `<div class="lc-t">${UI.sideTm(S, m, sd)}<div class="btns">${pb.map((p) => `<button class="btn ok" data-a="goal" data-id="${m.id}" data-side="${sd}" data-pts="${p}">+${p}</button>`).join('')}<button class="btn" data-a="minus" data-id="${m.id}" data-side="${sd}" title="Retirer ${unit()}">−1</button></div>${x.cards ? `<div class="btns"><button class="btn sm" data-a="card" data-id="${m.id}" data-side="${sd}" data-type="yellow">🟨</button><button class="btn sm" data-a="card" data-id="${m.id}" data-side="${sd}" data-type="red">🟥</button></div>` : ''}</div>`;
+    const evs = (m.events || []).slice(-6).reverse().map((v) => `<div>${evIcon[v.type] || '•'} <b>${v.min}′</b> ${esc(v.side === 'a' ? TP.sideName(S, m, 'a') : TP.sideName(S, m, 'b'))}${v.player ? ' — ' + esc(v.player) : ''}${v.pts > 1 ? ` (+${v.pts})` : ''}<button data-a="delEv" data-id="${m.id}" data-ev="${v.id}" title="Supprimer">✕</button></div>`).join('');
+    const field = x.fields.length > 1 && m.field != null ? ' · ' + TP.fieldName(S, m.field) : '';
+    return `<div class="lc"><div class="lc-h"><span class="chip live"><span class="pulse"></span> EN DIRECT</span><span>${esc(TP.matchLabel(S, m))}${esc(field)}</span></div>
+      <div class="lc-grid">${side('a')}<div class="lc-sc"><span>${e[0]}</span><i>–</i><span>${e[1]}</span></div>${side('b')}</div>
+      <div class="lc-clk"><span class="t" data-clk="${m.id}">${TP.clockText(S, m, now0)}</span>${TP.periodLabel(S, m.clock.period) ? `<span class="chip">${esc(TP.periodLabel(S, m.clock.period))}</span>` : ''}
+        ${m.clock.run ? `<button class="btn" data-a="pause" data-id="${m.id}">⏸ Pause</button>` : `<button class="btn ok" data-a="resume" data-id="${m.id}">▶ Reprendre</button>`}
+        <button class="btn" data-a="nextP" data-id="${m.id}">⏭ Période suivante</button>
+        <button class="btn sm" data-a="minute" data-id="${m.id}" data-d="-1">−1′</button><button class="btn sm" data-a="minute" data-id="${m.id}" data-d="1">+1′</button><button class="btn sm" data-a="setMinute" data-id="${m.id}">⏱</button>
+        <button class="btn bad" data-a="endM" data-id="${m.id}">⏹ Terminer</button><button class="btn sm" data-a="pinMatch" data-id="${m.id}" title="Afficher ce match en plein écran">📺</button></div>
+      ${evs ? `<div class="lc-ev">${evs}</div>` : ''}</div>`;
+  }
+
+  function penBox(t) {
+    const ms = S.matches.filter((m) => m.tie === t.id).sort((a, b) => a.leg - b.leg);
+    const last = ms[ms.length - 1];
+    if (!last || !t.ta || !t.tb) return '';
+    const pa = last.a === t.ta ? last.pa : last.pb, pb = last.a === t.ta ? last.pb : last.pa;
+    const inp = (team, v) => `<input type="number" min="0" data-pen="${last.id}" data-team="${team}" value="${v == null ? '' : v}">`;
+    return `<div class="pens"><b>${esc(t.name)}</b> égalité (${t.agg ? t.agg[0] + '–' + t.agg[1] : ''}) :
+      ${S.settings.koPens ? `tirs au but ${UI.tm(S, t.ta)} ${inp(t.ta, pa)} – ${inp(t.tb, pb)} ${UI.tm(S, t.tb)}` : ''}
+      <button class="btn sm" data-a="force" data-tie="${t.id}" data-team="${t.ta}">${esc(TP.tname(S, t.ta))} qualifié</button><button class="btn sm" data-a="force" data-tie="${t.id}" data-team="${t.tb}">${esc(TP.tname(S, t.tb))} qualifié</button></div>`;
+  }
+
+  function nextList() {
+    const up = TP.upcoming(S, 6), liveTeams = new Set(TP.liveMatches(S).flatMap((m) => [m.a, m.b]));
+    if (!up.length) return '<div class="empty">Aucun match en attente.</div>';
+    return up.map((m) => {
+      const busy = liveTeams.has(m.a) || liveTeams.has(m.b);
+      const field = S.settings.fields.length > 1 && m.field != null ? ' · ' + TP.fieldName(S, m.field) : '';
+      return `<div class="nx"><div class="tt">${TP.fmtT(m.t)}</div><div class="mm"><b>${UI.sideTm(S, m, 'a')}</b> <span class="mut">vs</span> <b>${UI.sideTm(S, m, 'b')}</b><small class="mut">${esc(TP.matchLabel(S, m))}${esc(field)}</small></div><div class="vs">${busy ? '<span class="chip warn">équipe en jeu</span>' : ''}<button class="btn ok sm" data-a="startM" data-id="${m.id}">▶ Coup d’envoi</button><button class="btn sm ghost" data-a="editMatch" data-id="${m.id}" title="Modifier">✎</button></div></div>`;
+    }).join('');
+  }
+
+  function announceBox() {
+    const act = UI.activeAnnouncements(S, now());
+    return `<h2 class="sec">📣 Annonces <small class="mut">affichées sur l’écran et chez les spectateurs</small></h2><div class="card">
+      <div class="row nw"><input type="text" id="annText" placeholder="Ex : Le match de 15h est décalé sur le terrain 2…" maxlength="160"><select id="annLevel" style="width:9em"><option value="info">Info</option><option value="important">Important</option><option value="urgent">Urgent</option></select><select id="annTtl" style="width:10em"><option value="60">1 minute</option><option value="180" selected>3 minutes</option><option value="600">10 minutes</option><option value="0">Jusqu’à retrait</option></select><button class="btn pri" data-a="addAnn">Envoyer</button></div>
+      ${act.map((a) => `<div class="ann ${a.level}" style="margin-top:.6em"><span class="grow">${esc(a.text)}</span><button class="btn sm ghost" data-a="delAnn" data-id="${a.id}">Retirer</button></div>`).join('')}</div>`;
+  }
+
+  function tabLive() {
+    if (!started()) return setupView();
+    const lives = TP.liveMatches(S);
+    const tb = (S.ties || []).filter((t) => t.status === 'tiebreak');
+    return stageBanner() + sceneQuick() +
+      (tb.length ? `<h2 class="sec">⚖️ À départager</h2>${tb.map(penBox).join('')}` : '') +
+      `<h2 class="sec">🔴 En direct <small class="mut">${lives.length} match(s)</small></h2>` +
+      (lives.length ? lives.map(liveCard).join('') : '<div class="empty"><b>⏸</b>Aucun match en cours. Lancez le prochain ci-dessous.</div>') +
+      `<h2 class="sec">⏭ À suivre</h2>${nextList()}` + announceBox();
+  }
+
+  /* ---- actions du direct ---- */
+  A.start = () => {
+    const errs = TP.validateStart(S);
+    if (errs.length) return UI.toast(errs[0], 'bad', 5000);
+    if (!confirm('Lancer le tournoi ? Les poules et le planning seront générés (équipes et format verrouillés ensuite).')) return;
+    mutate((s) => { const r = TP.start(s); if (!r.ok) UI.toast(r.errors[0], 'bad'); });
+    tab = 'live'; render();
+  };
+  A.demo = () => mutate((s) => TP.demoTeams(s, 8));
+  A.startM = (d) => mutate((s) => TP.act.start(s, d.id, now()));
+  A.pause = (d) => mutate((s) => TP.act.pause(s, d.id, now()));
+  A.resume = (d) => mutate((s) => TP.act.resume(s, d.id, now()));
+  A.nextP = (d) => mutate((s) => TP.act.nextPeriod(s, d.id, now()));
+  A.minute = (d) => mutate((s) => { const m = TP.match(s, d.id); m.clock.acc = Math.max(0, m.clock.acc + 60000 * +d.d); });
+  A.setMinute = async (d) => { const v = await ask('Régler le chrono', 'Minute de jeu', String(Math.floor(TP.clockMs(getM(d.id), now()) / 60000))); if (v == null || isNaN(parseInt(v, 10))) return; mutate((s) => TP.act.setMinute(s, d.id, parseInt(v, 10), now())); };
+  A.endM = (d) => { const m = getM(d.id); if (!confirm(`Terminer le match ${TP.sideName(S, m, 'a')} ${m.sa || 0}–${m.sb || 0} ${TP.sideName(S, m, 'b')} ?`)) return; mutate((s) => TP.act.end(s, d.id, now())); };
+  A.reopenM = (d) => mutate((s) => TP.act.reopen(s, d.id, now()));
+  A.goal = async (d) => {
+    const m = getM(d.id);
+    let player = '';
+    if (S.settings.trackScorers && S.settings.askScorer) {
+      const tid = d.side === 'a' ? m.a : m.b;
+      const known = [...new Set(S.matches.flatMap((x) => (x.events || []).filter((v) => v.type === 'goal' && v.player && (v.side === 'a' ? x.a : x.b) === tid).map((v) => v.player)))];
+      player = await ask('Qui a marqué ?', 'Nom ou numéro du joueur (facultatif)', '', known);
+      if (player === null) return;
+    }
+    mutate((s) => TP.act.goal(s, d.id, d.side, { player, pts: +d.pts || 1 }, now()));
+  };
+  A.minus = (d) => mutate((s) => {
+    const m = TP.match(s, d.id), ev = (m.events || []).slice().reverse().find((v) => v.type === 'goal' && v.side === d.side);
+    if (ev) TP.act.delEvent(s, d.id, ev.id); else { const k = d.side === 'a' ? 'sa' : 'sb'; m[k] = Math.max(0, (m[k] || 0) - 1); }
+  });
+  A.card = async (d) => {
+    let player = '';
+    if (S.settings.askScorer) { player = await ask(d.type === 'red' ? 'Carton rouge' : 'Carton jaune', 'Joueur (facultatif)', ''); if (player === null) return; }
+    mutate((s) => TP.act.card(s, d.id, d.side, d.type, player, now()));
+  };
+  A.delEv = (d) => { mutate((s) => TP.act.delEvent(s, d.id, d.ev)); };
+  A.pinMatch = (d) => mutate((s) => { s.display.mode = 'match'; s.display.pinMatch = d.id; });
+  A.force = (d) => mutate((s) => { TP.tie(s, d.tie).force = d.team; });
+  A.unforce = (d) => mutate((s) => { TP.tie(s, d.tie).force = null; });
+  A.genKO = (d) => {
+    const force = !!d.force;
+    if (force && !confirm('Des matchs de poule ne sont pas terminés : la phase finale sera générée avec le classement actuel. Continuer ?')) return;
+    const q = TP.qualifiers(TP.clone(S));
+    if (!confirm(`Générer la phase finale avec ${q.length} équipe(s) qualifiée(s) ?`)) return;
+    mutate((s) => { const r = TP.genKO(s, { force }); if (!r.ok) UI.toast(r.error, 'bad'); });
+    tab = 'bracket'; render();
+  };
+  A.swissNext = () => mutate((s) => { const r = TP.swissNext(s); if (!r.ok) UI.toast(r.error, 'bad'); });
+  A.showPodium = () => mutate((s) => { s.display.mode = 'pin'; s.display.scene = 'podium'; s.event = { id: TP.uid('e'), type: 'fx', fx: 'confetti', ts: now() }; });
+  A.scene = (d) => mutate((s) => { if (d.v === 'auto') { s.display.mode = 'auto'; } else { s.display.mode = 'pin'; s.display.scene = d.v; } });
+  A.addAnn = () => {
+    const text = $('#annText').value.trim(); if (!text) return;
+    mutate((s) => {
+      s.announcements.unshift({ id: TP.uid('a'), text, level: $('#annLevel').value, ttl: +$('#annTtl').value, ts: now() });
+      s.announcements = s.announcements.slice(0, 20);
+      s.event = { id: TP.uid('e'), type: 'announce', ts: now(), title: 'Annonce', sub: text };
+    });
+  };
+  A.delAnn = (d) => mutate((s) => { s.announcements = s.announcements.filter((a) => a.id !== d.id); });
+  function penField(el) {
+    const m = getM(el.dataset.pen), v = el.value === '' ? null : Math.max(0, parseInt(el.value, 10) || 0);
+    mutate((s) => { const mm = TP.match(s, el.dataset.pen); const t = TP.tie(s, mm.tie); const isA = (mm.a === el.dataset.team); if (isA) mm.pa = v; else mm.pb = v; void t; void m; });
+  }
+
+  /* ============ Onglet : Équipes ============ */
+  function tabTeams() {
+    const lock = started(), x = S.settings, manual = x.groupMode === 'manual' && (x.format === 'groups' || x.format === 'league') && !lock;
+    const G = x.format === 'league' ? 1 : x.nbGroups;
+    const rows = S.teams.map((t, i) => `<div class="trow"><input type="color" data-p="teams.${i}.color" data-t="str" value="${esc(TP.safeColor(t.color))}"><input type="text" data-p="teams.${i}.name" data-t="str" data-h="tname" value="${esc(t.name)}" maxlength="40"><input class="shortc" type="text" data-p="teams.${i}.short" data-t="str" data-h="upper" value="${esc(t.short)}" maxlength="4" title="Code court"><input type="number" min="0" max="99" data-p="teams.${i}.seed" data-t="int" value="${t.seed || ''}" placeholder="–" title="Tête de série (1 = meilleure)">${manual ? `<select data-p="teams.${i}.group" data-t="int">${Array.from({ length: G }, (_, g) => `<option value="${g}" ${(t.group | 0) === g ? 'selected' : ''}>Poule ${String.fromCharCode(65 + g)}</option>`).join('')}</select>` : '<span></span>'}<button class="btn sm ghost" data-a="delTeam" data-id="${t.id}" ${lock ? 'disabled title="Impossible après le lancement"' : ''}>✕</button></div>`).join('');
+    return `<h2 class="sec">👥 Équipes <small class="mut">${S.teams.length} inscrite(s)</small></h2>
+    ${lock ? '<div class="lockn" style="border-radius:10px;margin-bottom:.8em">Le tournoi est lancé : vous pouvez renommer les équipes et changer leurs couleurs, mais plus en ajouter ni en retirer. Pour repartir de zéro : onglet Données → Réinitialiser.</div>' : ''}
+    ${lock ? '' : `<div class="card"><div class="row nw"><input type="text" id="newTeam" placeholder="Nom de l’équipe puis Entrée" maxlength="40" autocomplete="off"><button class="btn pri" data-a="addTeam">+ Ajouter</button></div>
+      <details style="margin-top:.7em"><summary class="mut" style="cursor:pointer">Coller une liste d’équipes</summary><textarea id="bulk" rows="5" placeholder="Une équipe par ligne (ou séparées par des virgules)" style="margin:.5em 0"></textarea><button class="btn" data-a="bulkTeams">Ajouter la liste</button></details>
+      <div class="row" style="margin-top:.7em"><button class="btn sm" data-a="demo">+ 8 équipes de démo</button><button class="btn sm" data-a="shuffleSeeds" ${S.teams.length < 2 ? 'disabled' : ''}>🎲 Tirer les têtes de série au sort</button><button class="btn sm ghost" data-a="clearSeeds">Effacer les séries</button></div></div>`}
+    <div class="card" style="margin-top:1em"><div class="trow h"><span></span><span>Équipe</span><span class="shortc">Code</span><span>Série</span><span>${manual ? 'Poule' : ''}</span><span></span></div>${rows || '<div class="empty">Aucune équipe pour l’instant.</div>'}</div>`;
+  }
+  A.addTeam = () => { const i = $('#newTeam'); if (!i) return; const v = i.value.trim(); if (!v) return; const ok = mutate((s) => !!TP.addTeam(s, v)); if (!ok) UI.toast('Nom vide ou déjà utilisé', 'warn'); const n = $('#newTeam'); if (n) { n.value = ''; n.focus(); } };
+  A.bulkTeams = () => { const v = $('#bulk').value.split(/[\n;,]+/).map((x) => x.trim()).filter(Boolean); if (!v.length) return; let n = 0; mutate((s) => v.forEach((x) => { if (TP.addTeam(s, x)) n++; })); UI.toast(`${n} équipe(s) ajoutée(s)`, 'ok'); };
+  A.delTeam = (d) => mutate((s) => { s.teams = s.teams.filter((t) => t.id !== d.id); });
+  A.shuffleSeeds = () => mutate((s) => TP.shuffle(s.teams.map((t) => t.id)).forEach((id, i) => { TP.team(s, id).seed = i + 1; }));
+  A.clearSeeds = () => mutate((s) => s.teams.forEach((t) => { t.seed = 0; }));
+
+  /* ============ Onglet : Paramètres ============ */
+  function sec(id, title, body, note) { return `<details class="set" data-sec="${id}" ${openSec.has(id) ? 'open' : ''}><summary>${title}</summary><div class="body">${note ? `<div class="lockn">${note}</div>` : ''}${body}</div></details>`; }
+  function tbEditor() {
+    const l = S.settings.tiebreakers, avail = Object.keys(TP.TIEBREAKERS).filter((k) => !l.includes(k));
+    return `<div class="wide"><label class="f">Critères de départage, dans l’ordre (appliqués en cas d’égalité de points)</label><div class="tb">${l.map((k, i) => `<div class="it"><b>${i + 1}</b><span>${esc(TP.TIEBREAKERS[k])}</span><button class="btn sm ghost" data-a="tbMove" data-i="${i}" data-d="-1" ${i ? '' : 'disabled'}>↑</button><button class="btn sm ghost" data-a="tbMove" data-i="${i}" data-d="1" ${i < l.length - 1 ? '' : 'disabled'}>↓</button><button class="btn sm ghost" data-a="tbDel" data-i="${i}">✕</button></div>`).join('') || '<small class="mut">Aucun critère : égalité parfaite départagée par la tête de série.</small>'}</div>${avail.length ? `<div class="row nw" style="margin-top:.5em"><select id="tbAdd">${avail.map((k) => `<option value="${k}">${esc(TP.TIEBREAKERS[k])}</option>`).join('')}</select><button class="btn sm" data-a="tbAdd">+ Ajouter</button></div>` : ''}</div>`;
+  }
+  A.tbMove = (d) => mutate((s) => { const l = s.settings.tiebreakers, i = +d.i, j = i + +d.d; if (j < 0 || j >= l.length) return; [l[i], l[j]] = [l[j], l[i]]; });
+  A.tbDel = (d) => mutate((s) => { s.settings.tiebreakers.splice(+d.i, 1); });
+  A.tbAdd = () => mutate((s) => { s.settings.tiebreakers.push($('#tbAdd').value); });
+
+  function tabSettings() {
+    const x = S.settings, u = unit(), L = started(), K = S.ties.length > 0;
+    const isG = x.format === 'groups', isL = x.format === 'league', isK = x.format === 'ko', isS = x.format === 'swiss';
+    const noteL = L ? '🔒 Réglages figés après le lancement du tournoi.' : '';
+    let h = '';
+    h += sec('gen', '🏷️ Général',
+      txt('meta.subtitle', 'Sous-titre', { ph: 'Catégorie, édition, sponsor…' }) + txt('meta.location', 'Lieu') + fld('Date', `<input type="date" data-p="settings.date" data-t="str" value="${esc(x.date)}">`) +
+      txt('meta.organizer', 'Organisateur') + txt('meta.logo', 'Logo (emoji ou lettres)', { max: 4 }) + color('meta.accent', 'Couleur principale') +
+      sel('meta.sport', 'Sport / jeu', Object.entries(TP.SPORTS).map(([k, s]) => [k, s.icon + ' ' + s.label]), { hook: 'sport', dis: L, h: L ? '' : 'Applique les points, la durée et les périodes habituels du sport (modifiables ensuite).' }) +
+      sel('settings.format', 'Format du tournoi', Object.entries(TP.FORMATS), { hook: 'format', dis: L }) +
+      txt('meta.publicUrl', 'Adresse publique (QR codes)', { ph: location.origin, max: 120, h: 'À remplir seulement si l’adresse affichée dans la barre du navigateur n’est pas celle que les spectateurs doivent utiliser.' }), '', noteL ? '' : '');
+    h += sec('pts', '⭐ Points & bonus',
+      chk('settings.allowDraw', 'Match nul possible', { dis: L }) + num('settings.ptsWin', 'Points : victoire', { min: 0, f: 1, step: 0.5 }) + (x.allowDraw ? num('settings.ptsDraw', 'Points : match nul', { min: 0, f: 1, step: 0.5 }) : '') + num('settings.ptsLoss', 'Points : défaite', { min: 0, f: 1, step: 0.5 }) +
+      num('settings.ptsForfeitLoss', 'Points de l’équipe forfait', { f: 1, step: 0.5 }) + num('settings.forfeitScore', `Score accordé par forfait (${u}s)`, { min: 0 }) +
+      num('settings.ptsPerGoal', `Points par ${u} marqué`, { f: 1, step: 0.1, min: 0 }) +
+      num('settings.bonusBigWin', 'Bonus victoire large', { f: 1, step: 0.5, min: 0 }) + num('settings.bigWinMargin', `… à partir de (écart en ${u}s)`, { min: 1 }) +
+      num('settings.bonusScore', 'Bonus offensif', { f: 1, step: 0.5, min: 0 }) + num('settings.bonusScoreMin', `… à partir de (${u}s marqués)`, { min: 1 }) +
+      num('settings.bonusCleanSheet', `Bonus défensif (aucun ${u} encaissé)`, { f: 1, step: 0.5, min: 0 }) +
+      num('settings.bonusNarrowLoss', 'Bonus défaite courte', { f: 1, step: 0.5, min: 0 }) + num('settings.narrowLossMargin', `… écart maximum (${u}s)`, { min: 1 }) +
+      chk('settings.liveStandings', 'Classement provisoire pendant les matchs en cours'));
+    h += sec('tb', '⚖️ Départage', tbEditor() + num('settings.fpYellow', 'Fair-play : points par carton jaune', { min: 0 }) + num('settings.fpRed', 'Fair-play : points par carton rouge', { min: 0 }));
+    if (isG || isL) {
+      h += sec('grp', '🧩 Poules',
+        (isG ? num('settings.nbGroups', 'Nombre de poules', { min: 1, max: 16, dis: L }) : '') +
+        sel('settings.groupMode', 'Répartition des équipes', [['random', 'Tirage au sort'], ['seeded', 'Par têtes de série (serpent)'], ['manual', 'Manuelle (onglet Équipes)']], { dis: L }) +
+        sel('settings.groupNames', 'Noms des poules', [['letters', 'Poule A, B, C…'], ['numbers', 'Poule 1, 2, 3…']], { dis: L }) +
+        sel('settings.groupLegs', 'Matchs par adversaire', [['1', 'Aller simple'], ['2', 'Aller-retour']], { t: 'int', dis: L }) +
+        (isG ? chk('settings.koEnabled', 'Phase finale après les poules', { dis: L }) + (x.koEnabled ? num('settings.qualPerGroup', 'Qualifiés par poule', { min: 1, max: 8 }) + num('settings.wildcards', 'Repêchés (meilleurs suivants)', { min: 0, max: 16, h: 'Les meilleurs classés juste derrière les qualifiés, toutes poules confondues.' }) : '') : ''), noteL);
+    }
+    if (isG || isK) {
+      const kn = K ? '🔒 La phase finale est déjà générée.' : '';
+      h += sec('ko', '🏆 Phase finale',
+        (isG && !x.koEnabled ? '<small class="mut wide">Activez la phase finale dans « Poules ».</small>' : '') +
+        sel('settings.koSeeding', 'Placement dans le tableau', [['seeded', 'Têtes de série (1er vs dernier, évite les mêmes poules)'], ['cross', 'Croisé classique (1er A vs 2e B) — poules paires'], ['random', 'Tirage au sort']], { dis: K }) +
+        sel('settings.koLegs', 'Confrontations (tours normaux)', [['1', 'Match sec'], ['2', 'Aller-retour']], { t: 'int', dis: K }) +
+        sel('settings.finalLegs', 'Finale', [['1', 'Match sec'], ['2', 'Aller-retour']], { t: 'int', dis: K }) +
+        sel('settings.placement', 'Matchs de classement', [['none', 'Aucun'], ['third', 'Petite finale (3e place)'], ['top8', 'Petite finale + places 5 à 8']], { dis: K, h: 'Les places 5 à 8 demandent un tableau d’au moins 8 équipes sans exemptions.' }) +
+        chk('settings.koPens', 'Tirs au but en cas d’égalité', { h: 'Sinon, vous désignez le vainqueur manuellement.' }) +
+        chk('settings.awayGoals', 'Règle des buts à l’extérieur (aller-retour)'), kn);
+    }
+    if (isS) h += sec('sw', '🔀 Système suisse', num('settings.swissRounds', 'Nombre de rondes', { min: 1, max: 15, dis: L }) + sel('settings.swissFirst', 'Première ronde', [['random', 'Au hasard'], ['seed', 'Par têtes de série (haut vs bas)']], { dis: L }) + sel('settings.swissBye', 'Exempt (nombre impair)', [['win', 'Compte comme une victoire'], ['draw', 'Compte comme un nul'], ['none', 'Aucun point']]), noteL);
+    h += sec('plan', '📅 Planning',
+      chk('settings.schedule', 'Planning automatique (heures et terrains)', { dis: L }) +
+      fld('Heure de début', `<input type="time" data-p="settings.startTime" data-t="str" value="${esc(x.startTime)}">`) +
+      area('settings.fields', 'Terrains (un par ligne)', { lines: 1, rows: 3, h: 'Ex : Terrain 1, Terrain 2… Les matchs sont répartis sur les terrains disponibles.' }).replace('data-t="lines"', 'data-t="lines" data-h="fields"') +
+      num('settings.matchMin', 'Durée d’un match (min)', { min: 1 }) + num('settings.breakMin', 'Pause entre deux matchs (min)', { min: 0 }) +
+      num('settings.restGap', 'Matchs de repos minimum par équipe', { min: 0, max: 5, h: 'Évite d’enchaîner une équipe quand c’est possible.' }) +
+      ((isG || isK) ? num('settings.koPauseMin', 'Pause avant la phase finale (min)', { min: 0 }) : ''), L ? 'Les horaires déjà créés se modifient dans l’onglet Matchs.' : '');
+    h += sec('live', '⏱️ Match en direct',
+      num('settings.periods', 'Nombre de périodes', { min: 1, max: 10, h: '2 = mi-temps, 4 = quart-temps…' }) + num('settings.periodMin', 'Durée d’une période (min)', { min: 1 }) +
+      chk('settings.clockDown', 'Chrono à rebours (temps restant)') + chk('settings.clockContinuous', 'Chrono continu entre les périodes (45′ → 90′)') +
+      chk('settings.trackScorers', `Suivre les ${u}s (événements, buteurs)`) + chk('settings.askScorer', 'Demander le nom du joueur à chaque marque') + chk('settings.cards', 'Cartons jaunes / rouges') +
+      num('settings.autoEndAt', `Fin automatique à X ${u}s (0 = désactivé)`, { min: 0, h: 'Ex : 13 en pétanque, 10 au baby-foot.' }));
+    h += sec('pub', '📱 Infos publiques',
+      area('public.info', 'Informations pour les spectateurs', { rows: 5, ph: 'Adresse, buvette, parking, règlement, programme de la journée…' }) +
+      chk('public.showScorers', 'Afficher les buteurs') + chk('public.showBracket', 'Afficher le tableau final') + chk('public.showSchedule', 'Afficher le planning complet') + chk('public.allowFollow', 'Autoriser « suivre mon équipe » (alertes)'));
+    return `<h2 class="sec">⚙️ Paramètres <small class="mut">enregistrés automatiquement, appliqués en direct</small></h2>${h}`;
+  }
+
+  /* ============ Onglet : Matchs ============ */
+  function matchField(el) {
+    const id = el.dataset.id, f = el.dataset.mf;
+    mutate((s) => {
+      const m = TP.match(s, id); if (!m) return;
+      if (f === 't') m.t = el.value ? TP.parseT(el.value) : null;
+      else if (f === 'field') m.field = el.value === '' ? null : +el.value;
+      else if (f === 'sa' || f === 'sb') {
+        m[f] = el.value === '' ? null : Math.max(0, parseInt(el.value, 10) || 0);
+        if (m.status === 'scheduled') { m.status = 'done'; m.endedAt = now(); if (m.sa == null) m.sa = 0; if (m.sb == null) m.sb = 0; }
+      } else if (f === 'status') {
+        if (el.value === 'live' && m.status !== 'live') TP.act.start(s, id, now());
+        else if (el.value === 'done' && m.status !== 'done') { if (m.status === 'scheduled') { m.sa = m.sa || 0; m.sb = m.sb || 0; } TP.act.end(s, id, now()); }
+        else if (el.value === 'scheduled') TP.resetMatch(m);
+      }
+    });
+  }
+  function tabMatches() {
+    const x = S.settings;
+    let list = S.matches.filter((m) => !m.bye);
+    if (mf.stage !== 'all') list = list.filter((m) => m.stage === mf.stage);
+    if (mf.group !== 'all') list = list.filter((m) => m.stage === 'group' && String(m.group) === mf.group);
+    if (mf.status !== 'all') list = list.filter((m) => m.status === mf.status);
+    if (mf.q) { const q = mf.q.toLowerCase(); list = list.filter((m) => (TP.sideName(S, m, 'a') + ' ' + TP.sideName(S, m, 'b')).toLowerCase().includes(q)); }
+    list.sort(TP.sortByTime);
+    const conf = TP.conflicts(S);
+    const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
+    const rows = list.map((m) => `<div class="mrow ${m.status}"><input type="time" data-mf="t" data-id="${m.id}" value="${m.t != null ? TP.fmtT(m.t) : ''}"><select data-mf="field" data-id="${m.id}"><option value="">–</option>${x.fields.map((f, i) => `<option value="${i}" ${m.field === i ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select>
+      <div class="lab">${esc(TP.matchLabel(S, m))}</div><div class="a">${UI.sideTm(S, m, 'a')}</div>
+      <input type="number" min="0" data-mf="sa" data-id="${m.id}" value="${m.sa == null ? '' : m.sa}"><input type="number" min="0" data-mf="sb" data-id="${m.id}" value="${m.sb == null ? '' : m.sb}">
+      <div>${UI.sideTm(S, m, 'b')}</div>
+      <select data-mf="status" data-id="${m.id}"><option value="scheduled" ${m.status === 'scheduled' ? 'selected' : ''}>À venir</option><option value="live" ${m.status === 'live' ? 'selected' : ''}>En cours</option><option value="done" ${m.status === 'done' ? 'selected' : ''}>Terminé</option></select>
+      <button class="btn sm ghost ibtn" data-a="editMatch" data-id="${m.id}" title="Détails">✎</button></div>`).join('');
+    return `<h2 class="sec">📅 Matchs <small class="mut">${list.length} affiché(s)</small></h2>
+    <div class="filters"><select data-mfilter="stage"><option value="all">Toutes les phases</option><option value="group" ${mf.stage === 'group' ? 'selected' : ''}>Poules</option><option value="ko" ${mf.stage === 'ko' ? 'selected' : ''}>Phase finale</option><option value="swiss" ${mf.stage === 'swiss' ? 'selected' : ''}>Suisse</option></select>
+      ${S.groups.length > 1 ? `<select data-mfilter="group"><option value="all">Toutes les poules</option>${S.groups.map((g, i) => `<option value="${i}" ${mf.group === String(i) ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>` : ''}
+      <select data-mfilter="status"><option value="all">Tous les statuts</option><option value="scheduled" ${mf.status === 'scheduled' ? 'selected' : ''}>À venir</option><option value="live" ${mf.status === 'live' ? 'selected' : ''}>En cours</option><option value="done" ${mf.status === 'done' ? 'selected' : ''}>Terminés</option></select>
+      <input type="text" data-mfilter="q" placeholder="Rechercher une équipe…" value="${esc(mf.q)}"></div>
+    ${conf.length ? `<div class="chip bad" style="margin-bottom:.7em">⚠ ${conf.length} conflit(s) de planning (même équipe ou terrain au même moment)</div>` : ''}
+    ${rows || '<div class="empty"><b>📅</b>Aucun match. Lancez le tournoi pour générer le calendrier.</div>'}
+    ${started() ? `<div class="card" style="margin-top:1em"><h3>Outils de planning</h3><div class="row">
+      <div class="row nw"><input type="time" id="reschedT" value="${TP.fmtT(Math.ceil(nowMin / 5) * 5)}" style="width:8em"><button class="btn" data-a="resched">Replanifier les matchs restants à partir de cette heure</button></div></div>
+      <div class="row" style="margin-top:.7em"><b>Décaler les matchs restants :</b><button class="btn sm" data-a="shift" data-d="-10">−10 min</button><button class="btn sm" data-a="shift" data-d="-5">−5</button><button class="btn sm" data-a="shift" data-d="5">+5</button><button class="btn sm" data-a="shift" data-d="10">+10</button><button class="btn sm" data-a="shift" data-d="15">+15</button><button class="btn sm" data-a="shift" data-d="30">+30</button></div></div>` : ''}`;
+  }
+  A.resched = () => { const t = TP.parseT($('#reschedT').value); mutate((s) => TP.reschedule(s, t)); UI.toast('Matchs restants replanifiés', 'ok'); };
+  A.shift = (d) => { mutate((s) => TP.shiftTimes(s, +d.d)); UI.toast(`Horaires décalés de ${d.d} min`, 'ok'); };
+
+  A.editMatch = (d) => {
+    const m = getM(d.id), x = S.settings;
+    const evs = (m.events || []).map((v) => `<div class="row"><span>${evIcon[v.type] || '•'} ${v.min}′ ${esc(v.side === 'a' ? TP.sideName(S, m, 'a') : TP.sideName(S, m, 'b'))} ${esc(v.player || '')}</span><span class="sp"></span><button class="btn sm ghost" data-a="delEvM" data-id="${m.id}" data-ev="${v.id}">✕</button></div>`).join('');
+    modal(`<h3>${esc(TP.sideName(S, m, 'a'))} <span class="mut">vs</span> ${esc(TP.sideName(S, m, 'b'))}</h3><small class="mut">${esc(TP.matchLabel(S, m))}</small>
+      <div class="grid g2" style="margin-top:.8em">
+        ${fld('Heure', `<input type="time" id="em_t" value="${m.t != null ? TP.fmtT(m.t) : ''}">`)}
+        ${fld('Terrain', `<select id="em_f"><option value="">–</option>${x.fields.map((f, i) => `<option value="${i}" ${m.field === i ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select>`)}
+        ${fld('Forfait', `<select id="em_ff"><option value="">Aucun</option><option value="a" ${m.forfeit === 'a' ? 'selected' : ''}>${esc(TP.sideName(S, m, 'a'))} déclare forfait</option><option value="b" ${m.forfeit === 'b' ? 'selected' : ''}>${esc(TP.sideName(S, m, 'b'))} déclare forfait</option></select>`)}
+        ${fld('Note', `<input type="text" id="em_n" maxlength="80" value="${esc(m.note || '')}">`)}
+      </div>
+      ${evs ? `<label class="f">Événements</label><div class="col">${evs}</div>` : ''}
+      <div class="acts" style="justify-content:space-between"><div class="row">${m.status === 'done' ? `<button class="btn sm" data-a="reopenM" data-id="${m.id}">↺ Rouvrir le match</button>` : ''}${m.status !== 'scheduled' ? `<button class="btn sm bad" data-a="resetM" data-id="${m.id}">Remettre à zéro</button>` : ''}${m.status === 'scheduled' && m.stage !== 'ko' ? `<button class="btn sm" data-a="swapM" data-id="${m.id}">⇄ Inverser</button>` : ''}</div><div class="row"><button class="btn ghost" data-a="closeModal">Fermer</button><button class="btn pri" data-a="saveMatch" data-id="${m.id}">Enregistrer</button></div></div>`);
+  };
+  A.closeModal = closeModal;
+  A.saveMatch = (d) => { const t = $('#em_t').value, f = $('#em_f').value, ff = $('#em_ff').value, n = $('#em_n').value.trim(); mutate((s) => { const m = TP.match(s, d.id); m.t = t ? TP.parseT(t) : null; m.field = f === '' ? null : +f; m.forfeit = ff || null; m.note = n; if (m.forfeit && m.status !== 'done') { m.status = 'done'; m.endedAt = now(); } }); closeModal(); };
+  A.delEvM = (d) => { mutate((s) => TP.act.delEvent(s, d.id, d.ev)); A.editMatch({ id: d.id }); };
+  A.resetM = (d) => { if (!confirm('Remettre ce match à zéro (score, chrono, événements) ?')) return; mutate((s) => TP.resetMatch(TP.match(s, d.id))); closeModal(); };
+  A.swapM = (d) => { mutate((s) => { const m = TP.match(s, d.id); [m.a, m.b] = [m.b, m.a]; }); closeModal(); };
+
+  /* ============ Onglet : Classements ============ */
+  function tabTables() {
+    if (!started()) return '<div class="empty"><b>📊</b>Les classements apparaîtront au lancement du tournoi.</div>';
+    const fr = UI.finalRanking(S), withFp = S.settings.cards && S.matches.some((m) => (m.events || []).some((e) => e.type === 'yellow' || e.type === 'red'));
+    let fp = '';
+    if (withFp) {
+      const rows = TP.computeRows(S.teams.map((t) => t.id), S.matches, S.settings, { live: true });
+      fp = `<div class="card"><h3>Fair-play</h3><table class="st"><tbody>${Object.values(rows).filter((r) => r.fp > 0).sort((a, b) => b.fp - a.fp).map((r) => `<tr><td class="tn">${UI.tm(S, r.id)}</td><td class="pts">${r.fp}</td></tr>`).join('')}</tbody></table></div>`;
+    }
+    return `<h2 class="sec">📊 Classements</h2>${fr ? `<div class="card"><h3>🏆 Classement final</h3>${fr}</div>` : ''}<div class="grid g2">${UI.allStandings(S)}</div>${S.settings.trackScorers ? `<div class="card"><h3>Meilleurs marqueurs</h3>${UI.scorers(S, 10)}</div>` : ''}${fp}`;
+  }
+
+  /* ============ Onglet : Phase finale ============ */
+  function tabBracket() {
+    if (!started()) return '<div class="empty"><b>🏆</b>Disponible après le lancement du tournoi.</div>';
+    const need = (S.ties || []).filter((t) => t.status === 'tiebreak');
+    return `<h2 class="sec">🏆 Phase finale <small class="mut">touchez une rencontre pour la détailler</small></h2>${need.map(penBox).join('')}<div class="card">${UI.bracket(S, { click: true })}</div>${S.settings.format === 'groups' && !S.ties.length ? `<div class="empty">La phase finale sera générée depuis l’onglet Direct une fois les poules terminées.<br><br><button class="btn pri" data-a="genKO" data-force="${TP.groupsComplete(S) ? '' : '1'}">Générer maintenant</button></div>` : ''}`;
+  }
+  document.addEventListener('click', (e) => { const el = e.target.closest('[data-tie]:not([data-a])'); if (el && $('#main').contains(el)) A.tieModal({ id: el.dataset.tie }); });
+  A.tieModal = (d) => {
+    const t = TP.tie(S, d.id); if (!t) return;
+    const ms = S.matches.filter((m) => m.tie === t.id).sort((a, b) => a.leg - b.leg);
+    modal(`<h3>${esc(t.name)}</h3><div class="col">${ms.map((m) => UI.mc(S, m, { now: now() })).join('') || '<div class="empty">Exempt : qualifié d’office.</div>'}</div>
+      ${t.status === 'tiebreak' ? penBox(t) : ''}
+      ${t.force ? `<p style="margin-top:.8em">Vainqueur désigné manuellement : <b>${esc(TP.tname(S, t.force))}</b> <button class="btn sm" data-a="unforce" data-tie="${t.id}">Annuler</button></p>` : ''}
+      <div class="acts"><button class="btn" data-a="closeModal">Fermer</button></div>`);
+    ms.forEach((m) => { const c = document.querySelector(`.modal [data-m="${m.id}"]`); if (c) { c.style.cursor = 'pointer'; c.onclick = () => { closeModal(); A.editMatch({ id: m.id }); }; } });
+  };
+
+  /* ============ Onglet : Affichage ============ */
+  function tabDisplay() {
+    const d = S.display, u = UI.baseUrl(S) + '/d/' + ID;
+    const cur = d.mode === 'auto' ? 'auto' : d.mode === 'pin' ? 'pin' : 'match';
+    const lives = S.matches.filter((m) => !m.bye && m.a && m.b).sort(TP.sortByTime);
+    return `<h2 class="sec">📺 Écran d’affichage <small class="mut">second écran / vidéoprojecteur</small></h2>
+    <div class="grid g2">
+      <div class="card"><h3>Ce qui est affiché</h3>
+        <div class="seg" style="margin-bottom:.8em"><button class="${cur === 'auto' ? 'on' : ''}" data-a="scene" data-v="auto">🔄 Défilement auto</button><button class="${cur === 'pin' ? 'on' : ''}" data-a="scene" data-v="${d.scene || 'live'}">📌 Écran fixe</button><button class="${cur === 'match' ? 'on' : ''}" data-a="pinMatchPick">🎯 Match plein écran</button></div>
+        ${sel('display.scene', 'Écran fixe', Object.entries(SCENES))}
+        ${fld('Match plein écran', `<select data-p="display.pinMatch" data-t="str" data-h="pinmode"><option value="">–</option>${lives.map((m) => `<option value="${m.id}" ${d.pinMatch === m.id ? 'selected' : ''}>${esc(TP.fmtT(m.t))} · ${esc(TP.sideName(S, m, 'a'))} – ${esc(TP.sideName(S, m, 'b'))}</option>`).join('')}</select>`, 'Choisir un match le passe en plein écran.')}
+        <h3 style="margin-top:1em">Défilement automatique</h3>
+        ${Object.entries(SCENES).filter(([k]) => k !== 'podium').map(([k, l]) => chk('display.scenes.' + k, l)).join('')}
+        ${num('display.sceneSec', 'Durée par écran (secondes)', { min: 4, max: 120 })}
+        ${chk('display.liveFirst', 'Revenir au direct entre chaque écran quand un match est en cours')}
+        ${num('display.perPage', 'Lignes par page (listes)', { min: 3, max: 30 })}
+      </div>
+      <div class="card"><h3>Apparence & animations</h3>
+        ${sel('display.theme', 'Thème', THEMES)}
+        ${fld('Taille du texte', `<input type="range" min="0.6" max="1.6" step="0.05" data-p="display.scale" data-t="float" value="${d.scale}">`)}
+        ${chk('display.showQR', 'Petit QR code en permanence (coin de l’écran)')}
+        ${chk('display.ticker', 'Bandeau d’annonces et derniers résultats')}
+        ${chk('display.showClock', 'Afficher l’heure')}
+        ${chk('display.goalOverlay', 'Animation plein écran à chaque but / fin de match')}
+        ${num('display.overlaySec', 'Durée de l’animation (secondes)', { min: 2, max: 20 })}
+        ${area('display.message', 'Message plein écran (écran « Message »)', { rows: 3, ph: 'Bienvenue ! Pause déjeuner jusqu’à 13h30…' })}
+        ${area('display.sponsors', 'Partenaires (un par ligne : texte ou adresse d’image https://…)', { lines: 1, rows: 3 })}
+        <div class="row"><button class="btn" data-a="fx">🎉 Lancer des confettis</button><button class="btn" data-a="flash">⚡ Message éclair</button></div>
+      </div>
+    </div>
+    <div class="card" style="margin-top:1em"><div class="row"><h3 style="margin:0">Aperçu</h3><span class="sp"></span><a class="btn sm" href="/d/${ID}" target="_blank">Ouvrir en plein écran ↗</a><button class="btn sm" data-a="copy" data-v="${esc(u)}">Copier le lien</button></div><div class="prev" id="prev" style="margin-top:.7em"></div></div>`;
+  }
+  HOOK.pinmode = (s, v) => { if (v) s.display.mode = 'match'; };
+  A.pinMatchPick = () => { const sel0 = $('[data-p="display.pinMatch"]'); if (S.display.pinMatch) mutate((s) => { s.display.mode = 'match'; }); else { UI.toast('Choisissez d’abord un match dans la liste', 'warn'); if (sel0) sel0.focus(); } };
+  A.fx = () => mutate((s) => { s.event = { id: TP.uid('e'), type: 'fx', fx: 'confetti', ts: now() }; }, { noHist: true });
+  A.flash = async () => { const v = await ask('Message éclair', 'Texte affiché 6 secondes en plein écran', ''); if (!v) return; mutate((s) => { s.event = { id: TP.uid('e'), type: 'flash', ts: now(), title: v, sub: '' }; }, { noHist: true }); };
+  A.copy = (d) => { (navigator.clipboard ? navigator.clipboard.writeText(d.v) : Promise.reject()).then(() => UI.toast('Lien copié', 'ok'), () => { prompt('Copiez le lien :', d.v); }); };
+  function mountPreview() {
+    const box = $('#prev'); if (!box) return;
+    const f = document.createElement('iframe');
+    f.src = '/d/' + ID + '?preview=1'; f.setAttribute('loading', 'lazy');
+    box.appendChild(f);
+    const fit = () => { f.style.transform = `scale(${box.clientWidth / 1280})`; };
+    fit(); new ResizeObserver(fit).observe(box);
+  }
+
+  /* ============ Onglet : Partage ============ */
+  function tabShare() {
+    const base = UI.baseUrl(S), w = `${base}/w/${ID}`, d = `${base}/d/${ID}`, c = `${location.origin}/c/${ID}#k=${token}`, r = `${base}/r/${ID}`;
+    const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
+    return `<h2 class="sec">🔗 Partage</h2>
+    ${local ? `<div class="stage done" style="margin-bottom:1em"><div><b>⚠ Vous êtes sur « ${esc(location.hostname)} »</b><br><small>Les téléphones des spectateurs ne pourront pas ouvrir cette adresse. ${lanInfo && lanInfo.lan.length ? 'Utilisez l’adresse réseau local ci-dessous (même Wi‑Fi) ou publiez l’appli sur Render.' : 'Publiez l’appli sur Internet (Render) ou connectez-vous via l’adresse réseau de l’ordinateur.'}</small></div>${(lanInfo ? lanInfo.lan : []).map((u) => `<button class="btn sm" data-a="setBase" data-v="${esc(u)}">Utiliser ${esc(u)}</button>`).join('')}</div>` : ''}
+    <div class="grid g2">
+      <div class="card" style="text-align:center"><h3>📱 Spectateurs</h3><div class="qrbox" id="qrW"></div><p style="margin:.6em 0 .2em"><b>${esc(w)}</b></p><small class="mut">Code : <b>${ID}</b></small><div class="row" style="justify-content:center;margin-top:.7em"><button class="btn sm" data-a="copy" data-v="${esc(w)}">Copier</button><button class="btn sm" data-a="poster">🖨️ Imprimer l’affiche</button></div></div>
+      <div class="card"><h3>📺 Écran d’affichage</h3><p class="mut">À ouvrir sur le second écran / vidéoprojecteur, en plein écran (touche F11).</p><p style="margin:.5em 0;word-break:break-all"><b>${esc(d)}</b></p><div class="row"><a class="btn pri" href="/d/${ID}" target="_blank">Ouvrir ↗</a><button class="btn" data-a="copy" data-v="${esc(d)}">Copier le lien</button></div><p style="margin-top:.6em">${pres.display ? `<span class="chip ok">${pres.display} écran(s) connecté(s)</span>` : '<span class="chip">Aucun écran connecté</span>'}</p>
+        <hr style="border:0;border-top:1px solid var(--line);margin:1em 0">
+        <h3>🎛️ Lien de contrôle <small class="mut">(secret)</small></h3><p class="mut">Pour piloter depuis un second appareil (tablette d’arbitre, téléphone). Quiconque a ce lien peut tout modifier.</p><div class="row"><button class="btn" data-a="copy" data-v="${esc(c)}">Copier le lien de contrôle</button></div>
+        <hr style="border:0;border-top:1px solid var(--line);margin:1em 0">
+        <h3>🖨️ Rapport imprimable</h3><div class="row"><a class="btn" href="/r/${ID}" target="_blank">Planning, résultats & classements ↗</a></div></div>
+    </div>`;
+  }
+  A.setBase = (d) => mutate((s) => { s.meta.publicUrl = d.v; });
+  A.poster = () => {
+    const w = `${UI.baseUrl(S)}/w/${ID}`;
+    const p = document.createElement('div');
+    p.className = 'poster';
+    p.innerHTML = `<h1>${esc(S.meta.logo)} ${esc(S.meta.name)}</h1><p>Suivez le tournoi en direct sur votre téléphone</p><div class="qrbox" id="qrP"></div><p><b>${esc(w)}</b></p>`;
+    document.body.appendChild(p);
+    UI.qr(p.querySelector('#qrP'), w, 420);
+    document.body.classList.add('printing');
+    setTimeout(() => { window.print(); document.body.classList.remove('printing'); p.remove(); }, 400);
+  };
+
+  /* ============ Onglet : Données ============ */
+  function csvOut() {
+    const q = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const rows = [['Phase', 'Tour', 'Heure', 'Terrain', 'Équipe A', 'Score A', 'Score B', 'Équipe B', 'Statut']];
+    S.matches.filter((m) => !m.bye).sort(TP.sortByTime).forEach((m) => rows.push([m.stage, TP.matchLabel(S, m), TP.fmtT(m.t), TP.fieldName(S, m.field), TP.sideName(S, m, 'a'), m.sa == null ? '' : m.sa, m.sb == null ? '' : m.sb, TP.sideName(S, m, 'b'), m.status]));
+    return '﻿' + rows.map((r) => r.map(q).join(';')).join('\r\n');
+  }
+  function tabData() {
+    return `<h2 class="sec">💾 Données</h2>
+    <div class="grid g2">
+      <div class="card"><h3>Exporter</h3><div class="col">
+        <button class="btn" data-a="expJson">⬇ Sauvegarde complète (JSON)</button>
+        <button class="btn" data-a="expCsv">⬇ Résultats (CSV pour Excel)</button>
+        <a class="btn" href="/r/${ID}" target="_blank">🖨️ Rapport imprimable / PDF ↗</a></div></div>
+      <div class="card"><h3>Importer / dupliquer</h3><div class="col">
+        <label class="btn" style="cursor:pointer">⬆ Restaurer une sauvegarde JSON<input type="file" id="imp" accept=".json,application/json" hidden></label>
+        <button class="btn" data-a="duplicate">⧉ Dupliquer (mêmes équipes et réglages, nouveau tournoi)</button></div></div>
+      <div class="card"><h3>Réinitialiser</h3><div class="col">
+        <button class="btn warn" data-a="resetKeep" ${started() ? '' : 'disabled'}>↺ Repartir de zéro en gardant les équipes</button>
+        <button class="btn bad" data-a="resetAll">🗑 Tout effacer (équipes comprises)</button></div></div>
+      <div class="card"><h3>Zone sensible</h3><div class="col"><button class="btn bad" data-a="delServer">Supprimer ce tournoi du serveur</button><small class="mut">Les écrans et spectateurs seront déconnectés. Faites d’abord une sauvegarde.</small></div></div>
+    </div>`;
+  }
+  A.expJson = () => download(`tournoi-${ID}.json`, JSON.stringify(S, null, 1), 'application/json');
+  A.expCsv = () => download(`resultats-${ID}.csv`, csvOut(), 'text/csv;charset=utf-8');
+  function importFile(el) {
+    const f = el.files[0]; if (!f) return;
+    const r = new FileReader();
+    r.onload = () => {
+      try {
+        const o = JSON.parse(r.result);
+        if (!o || !o.settings || !Array.isArray(o.matches)) throw new Error('fichier invalide');
+        if (!confirm('Remplacer TOUT le tournoi actuel par cette sauvegarde ?')) return;
+        mutate((s) => { const id = s.id; Object.keys(s).forEach((k) => delete s[k]); Object.assign(s, TP.hydrate(o)); s.id = id; });
+        UI.toast('Sauvegarde restaurée', 'ok');
+      } catch (e) { UI.toast('Import impossible : ' + e.message, 'bad', 5000); }
+      el.value = '';
+    };
+    r.readAsText(f);
+  }
+  A.resetKeep = () => { if (confirm('Effacer tous les matchs, scores et la phase finale, en gardant les équipes et les réglages ?')) mutate((s) => TP.resetTournament(s, true)); };
+  A.resetAll = () => { if (confirm('Tout effacer, équipes comprises ?')) mutate((s) => TP.resetTournament(s, false)); };
+  A.delServer = async () => {
+    if (!confirm('Supprimer définitivement ce tournoi du serveur ?')) return;
+    await fetch('/api/t/' + ID, { method: 'DELETE', headers: { 'X-Token': token } });
+    try { localStorage.setItem('tp_list', JSON.stringify(JSON.parse(localStorage.getItem('tp_list') || '[]').filter((t) => t.id !== ID))); } catch (e) { /* */ }
+    location.href = '/';
+  };
+  A.duplicate = async () => {
+    const c = TP.clone(S); TP.resetTournament(c, true); c.meta.name += ' (copie)'; c.display.mode = 'auto'; delete c.id;
+    const r = await fetch('/api/create', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state: c }) });
+    const d = await r.json();
+    if (!r.ok) return UI.toast(d.error || 'Erreur', 'bad');
+    remember(d.id, d.token, c.meta.name);
+    window.open(`/c/${d.id}#k=${d.token}`, '_blank');
+  };
+  function remember(id, tok, name) {
+    try {
+      const l = JSON.parse(localStorage.getItem('tp_list') || '[]').filter((t) => t.id !== id);
+      l.unshift({ id, token: tok, name, ts: Date.now() });
+      localStorage.setItem('tp_list', JSON.stringify(l.slice(0, 30)));
+      localStorage.setItem('tp_token_' + id, tok);
+    } catch (e) { /* */ }
+  }
+
+  /* ============ Rendu principal ============ */
+  const TABS = { live: tabLive, teams: tabTeams, settings: tabSettings, matches: tabMatches, tables: tabTables, bracket: tabBracket, display: tabDisplay, share: tabShare, data: tabData };
+  function render(remote) {
+    if (!S) return;
+    updateHeader();
+    const ae = document.activeElement;
+    if (remote && ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && $('#main').contains(ae)) return; // ne pas casser la saisie en cours
+    if (!TABS[tab] || (tab === 'bracket' && !visibleTabs().some((t) => t[0] === 'bracket'))) tab = 'live';
+    const y = window.scrollY;
+    $('#main').innerHTML = TABS[tab]();
+    window.scrollTo(0, y);
+    if (tab === 'share') { const e = $('#qrW'); if (e) UI.qr(e, `${UI.baseUrl(S)}/w/${ID}`, 240); }
+    if (tab === 'display') mountPreview();
+  }
+
+  /* ============ Démarrage ============ */
+  function startNet() {
+    net = UI.connect({
+      id: ID, role: 'control',
+      onState: (st, kind, meta) => {
+        if (kind === 'patch' && meta.by === CID) return;
+        if (kind === 'full' && S && dirty) return;
+        S = TP.clone(st); persistLocal(); render(kind === 'patch');
+      },
+      onPresence: (p) => { pres = p; updateHeader(); if (tab === 'share' || (tab === 'live' && !started())) render(true); },
+      onStatus: (s) => { if (s === 'on' && !dirty && conn !== 'saving') setConn('ok'); else if (s === 'off') setConn('off'); },
+      onGone: () => fatal('Ce tournoi a été supprimé', 'Il n’existe plus sur le serveur.'),
+    });
+    tickTimer = setInterval(() => { if (S) UI.tick(document, S, now()); }, 500);
+    setInterval(() => { if (S && UI.activeAnnouncements && tab === 'live' && S.announcements.some((a) => a.ttl)) render(true); }, 15000);
+  }
+
+  async function boot() {
+    const h = new URLSearchParams(location.hash.slice(1));
+    token = h.get('k') || localStorage.getItem('tp_token_' + ID);
+    if (h.get('k')) { localStorage.setItem('tp_token_' + ID, h.get('k')); history.replaceState(null, '', location.pathname); }
+    if (!token) return fatal('Lien de contrôle incomplet', 'Ouvrez le lien complet (avec la clé) obtenu à la création du tournoi, ou depuis « Mes tournois » sur la page d’accueil.');
+    let r;
+    try { r = await fetch('/api/t/' + ID, { cache: 'no-store' }); } catch (e) { return fatal('Serveur injoignable', 'Vérifiez votre connexion puis rechargez la page.'); }
+    if (r.status === 404) {
+      let local = null; try { local = JSON.parse(localStorage.getItem('tp_state_' + ID) || 'null'); } catch (e) { /* */ }
+      if (!local) return fatal('Tournoi introuvable', 'Le code est peut-être erroné, ou le serveur a été réinitialisé.');
+      S = TP.hydrate(local);
+      UI.toast('Serveur réinitialisé : tournoi restauré depuis cet appareil', 'warn', 6000);
+      dirty = true; flush();
+    } else { const d = await r.json(); S = TP.hydrate(d.state); }
+    remember(ID, token, S.meta.name);
+    fetch('/api/info').then((x) => x.json()).then((i) => { lanInfo = i; }).catch(() => {});
+    $('#boot').remove(); $('#top').hidden = false; $('#main').hidden = false;
+    buildHeader(); persistLocal(); render(); startNet();
+  }
+  boot();
+})();

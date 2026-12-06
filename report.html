@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rapport du tournoi</title>
+<link rel="stylesheet" href="/app.css">
+<style>
+body { background: #fff; color: #111; --bg:#fff; --panel:#fff; --panel2:#f1f5f9; --line:#cbd5e1; --tx:#111; --mut:#475569; --acc:#1d4ed8; --acc2:#1d4ed8; }
+.wrap { max-width: 900px; margin: 0 auto; padding: 1.2rem; }
+h1 { font-size: 2.2rem; } h2 { margin: 1.4rem 0 .5rem; border-bottom: 2px solid #1d4ed8; padding-bottom: .2rem; color:#1d4ed8; }
+table.r { width: 100%; border-collapse: collapse; font-size: .92rem; } table.r th, table.r td { border: 1px solid #cbd5e1; padding: .3em .5em; text-align: left; } table.r th { background: #f1f5f9; }
+.c { text-align: center; } .st { color: #111; } .no { margin: .8rem 0; } 
+@media print { .no { display: none; } h2 { break-after: avoid; } table, .card { break-inside: avoid; } .wrap { padding: 0; } }
+.card { background:#fff !important; border-color:#cbd5e1 !important; } .st td, .st th { color:#111 !important; } .tm .nm { color:#111; }
+</style>
+</head>
+<body>
+<div class="wrap" id="r"><div class="empty">Chargement…</div></div>
+<script src="/engine.js"></script>
+<script src="/ui.js"></script>
+<script>
+(async () => {
+  const ID = location.pathname.split('/')[2], esc = TP.esc;
+  const r = await fetch('/api/t/' + ID, { cache: 'no-store' });
+  if (!r.ok) return document.getElementById('r').innerHTML = '<div class="empty">Tournoi introuvable</div>';
+  const S = TP.hydrate((await r.json()).state);
+  document.title = S.meta.name + ' — rapport';
+  const sc = (m) => { const e = TP.effScore(m, S); return m.status === 'scheduled' ? '' : e[0] + ' – ' + e[1] + (m.pa != null ? ` (tab ${m.pa}–${m.pb})` : ''); };
+  const ms = S.matches.filter((m) => !m.bye).sort(TP.sortByTime);
+  const fr = UI.finalRanking(S);
+  let h = `<div class="no"><button class="btn pri" onclick="print()">🖨️ Imprimer / enregistrer en PDF</button></div>
+  <h1>${esc(S.meta.logo)} ${esc(S.meta.name)}</h1><div style="color:#475569">${esc([S.meta.subtitle, S.meta.location, S.settings.date, S.meta.organizer].filter(Boolean).join(' · '))}</div>`;
+  if (fr) h += `<h2>Classement final</h2>${fr}`;
+  if (S.phase !== 'setup') h += `<h2>Classements</h2><div class="grid g2">${UI.allStandings(S)}</div>`;
+  if (S.ties.length) h += `<h2>Phase finale</h2>${UI.bracket(S, {})}`;
+  h += `<h2>Planning et résultats</h2><table class="r"><tr><th>Heure</th><th>Terrain</th><th>Phase</th><th>Équipe A</th><th class="c">Score</th><th>Équipe B</th></tr>${ms.map((m) => `<tr><td>${TP.fmtT(m.t)}</td><td>${esc(TP.fieldName(S, m.field))}</td><td>${esc(TP.matchLabel(S, m))}</td><td>${esc(TP.sideName(S, m, 'a'))}</td><td class="c">${esc(sc(m))}</td><td>${esc(TP.sideName(S, m, 'b'))}</td></tr>`).join('')}</table>`;
+  if (S.settings.trackScorers && TP.scorers(S).length) h += `<h2>Meilleurs marqueurs</h2>${UI.scorers(S, 15)}`;
+  h += `<h2>Règlement</h2><pre style="white-space:pre-wrap;font-family:inherit">${esc(TP.rulesText(S))}</pre>`;
+  document.getElementById('r').innerHTML = h;
+})();
+</script>
+</body>
+</html>

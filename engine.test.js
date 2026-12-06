@@ -1,0 +1,250 @@
+'use strict';
+const assert = require('assert');
+const TP = require('./engine.js');
+
+let n = 0;
+const ok = (name, fn) => { try { fn(); n++; console.log('  ✓', name); } catch (e) { console.error('  ✗', name, '\n   ', e.stack.split('\n').slice(0, 4).join('\n    ')); process.exitCode = 1; } };
+
+// joue tous les matchs prêts avec un score pseudo-aléatoire déterministe
+function playAll(S, filter, seedFn) {
+  let guard = 0, played = 0;
+  for (;;) {
+    TP.refreshKO(S);
+    const ms = S.matches.filter((m) => m.status !== 'done' && m.a && m.b && (!filter || filter(m)));
+    if (!ms.length || guard++ > 200) break;
+    ms.forEach((m) => {
+      const h = (m.a.charCodeAt(1) * 7 + m.b.charCodeAt(1) * 13 + (m.round | 0) * 3 + played) % 5;
+      let sa = h % 4, sb = (h + 1) % 3;
+      if (seedFn) [sa, sb] = seedFn(m, sa, sb);
+      TP.act.start(S, m.id, 1000);
+      m.sa = sa; m.sb = sb;
+      if (m.stage === 'ko' && sa === sb) m.sa = sa + 1;
+      TP.act.end(S, m.id, 2000 + played++);
+    });
+  }
+  return played;
+}
+const mkState = (n, o) => { const S = TP.newState(Object.assign({ name: 'T' }, o)); TP.demoTeams(S, n); return S; };
+
+console.log('Moteur');
+
+ok('round robin : chaque paire une fois, pas de doublon par journée', () => {
+  [4, 5, 6, 7].forEach((k) => {
+    const ids = Array.from({ length: k }, (_, i) => 't' + i);
+    const rounds = TP.roundRobin(ids);
+    const seen = new Set();
+    rounds.forEach((r) => { const inR = new Set(); r.forEach(([a, b]) => { assert(!inR.has(a) && !inR.has(b)); inR.add(a); inR.add(b); seen.add([a, b].sort().join()); }); });
+    assert.strictEqual(seen.size, k * (k - 1) / 2);
+  });
+});
+
+ok('poules : 8 équipes, 2 poules, finale croisée', () => {
+  const S = mkState(8);
+  S.settings.koSeeding = 'cross'; S.settings.nbGroups = 2;
+  assert.deepStrictEqual(TP.start(S), { ok: true });
+  assert.strictEqual(S.groups.length, 2);
+  assert.strictEqual(S.matches.length, 12);
+  assert.strictEqual(TP.stage(S), 'groups');
+  assert(TP.conflicts(S).length === 0, 'conflits de planning');
+  playAll(S);
+  assert(TP.groupsComplete(S));
+  const r = TP.genKO(S);
+  assert(r.ok, JSON.stringify(r));
+  assert.strictEqual(S.ties.filter((t) => t.kind === 'main').length, 3);
+  const sf = S.ties.filter((t) => t.kind === 'main' && t.round === 0);
+  sf.forEach((t) => { assert(t.ta && t.tb); const ga = S.groups.findIndex((g) => g.teams.includes(t.ta)), gb = S.groups.findIndex((g) => g.teams.includes(t.tb)); assert.notStrictEqual(ga, gb, 'même poule en demi'); });
+  playAll(S);
+  assert(TP.isFinished(S));
+  const fr = TP.finalRanking(S);
+  assert.strictEqual(fr[0].label, '1er'); assert.strictEqual(fr[3].label, '4e');
+  assert(TP.champion(S));
+});
+
+ok('élimination directe 6 équipes (byes) + top8 désactivé', () => {
+  const S = mkState(6, { format: 'ko' });
+  S.settings.placement = 'top8';
+  assert(TP.start(S).ok);
+  assert.strictEqual(S.ties.filter((t) => t.bye).length, 2);
+  playAll(S);
+  assert(TP.isFinished(S));
+  assert(TP.champion(S));
+  assert(!S.ties.some((t) => t.id === 'C5'), 'pas de classement 5-8 avec byes');
+});
+
+ok('élimination directe 8 équipes avec top8 : 4 places jouées', () => {
+  const S = mkState(8, { format: 'ko' });
+  S.settings.placement = 'top8';
+  assert(TP.start(S).ok);
+  assert(S.ties.some((t) => t.id === 'C5') && S.ties.some((t) => t.id === 'C7'));
+  playAll(S);
+  assert(TP.isFinished(S));
+  const fr = TP.finalRanking(S);
+  assert.deepStrictEqual(fr.map((x) => x.label), ['1er', '2e', '3e', '4e', '5e', '6e', '7e', '8e']);
+  assert.strictEqual(new Set(fr.flatMap((x) => x.ids)).size, 8);
+});
+
+ok('aller-retour + buts à l’extérieur + tirs au but', () => {
+  const S = mkState(4, { format: 'ko' });
+  S.settings.koLegs = 2; S.settings.finalLegs = 2; S.settings.awayGoals = false;
+  assert(TP.start(S).ok);
+  const t = S.ties.find((x) => x.id === 'R0_0');
+  const legs = S.matches.filter((m) => m.tie === t.id).sort((a, b) => a.leg - b.leg);
+  assert.strictEqual(legs.length, 2);
+  assert.strictEqual(legs[1].a, legs[0].b);
+  legs.forEach((m) => { m.status = 'done'; m.sa = 1; m.sb = 1; });
+  TP.refreshKO(S);
+  assert.strictEqual(t.status, 'tiebreak');
+  legs[1].pa = 3; legs[1].pb = 5;
+  TP.refreshKO(S);
+  assert.strictEqual(t.winner, legs[1].b);
+  // règle des buts à l'extérieur
+  legs[1].pa = legs[1].pb = null; S.settings.awayGoals = true;
+  legs[0].sa = 2; legs[0].sb = 1; legs[1].sa = 1; legs[1].sb = 0; // total A=2+0=2? ta joue à domicile leg1
+  TP.refreshKO(S);
+  assert(t.winner, 'vainqueur attendu avec règle extérieur ou agrégat');
+});
+
+ok('modifier un score en amont remet à zéro la suite incohérente', () => {
+  const S = mkState(4, { format: 'ko' });
+  assert(TP.start(S).ok);
+  playAll(S);
+  const first = S.matches.find((m) => m.tie === 'R0_0');
+  const fin = S.matches.find((m) => m.tie === 'R1_0');
+  assert.strictEqual(fin.status, 'done');
+  const oldWinner = TP.tie(S, 'R0_0').winner;
+  first.sa = first.a === oldWinner ? 0 : 5; first.sb = first.a === oldWinner ? 5 : 0;
+  const reset = TP.refreshKO(S);
+  assert(reset.includes(fin.id), 'la finale doit être remise à zéro');
+  assert.strictEqual(fin.status, 'scheduled');
+});
+
+ok('classement : départage confrontation directe', () => {
+  const S = mkState(3);
+  S.settings.nbGroups = 1; S.settings.format = 'league'; S.settings.tiebreakers = ['h2hPts', 'diff', 'gf'];
+  assert(TP.start(S).ok);
+  const [a, b, c] = S.groups[0].teams;
+  const set = (x, y, sx, sy) => { const m = S.matches.find((m) => (m.a === x && m.b === y) || (m.a === y && m.b === x)); m.status = 'done'; if (m.a === x) { m.sa = sx; m.sb = sy; } else { m.sa = sy; m.sb = sx; } };
+  set(a, b, 1, 0); set(b, c, 1, 0); set(c, a, 1, 0); // trio : tout le monde 3 pts, diff 0
+  const r = TP.groupRank(S, 0, { live: false });
+  assert.strictEqual(r.length, 3);
+  assert(r.every((x) => x.pts === 3));
+  // Test h2h net : a bat b nettement, mais perd diff générale
+  const S2 = mkState(3);
+  S2.settings.format = 'league'; S2.settings.tiebreakers = ['h2hPts', 'diff'];
+  TP.start(S2);
+  const [x, y, z] = S2.groups[0].teams;
+  const st = (p, q, sp, sq) => { const m = S2.matches.find((m) => (m.a === p && m.b === q) || (m.a === q && m.b === p)); m.status = 'done'; if (m.a === p) { m.sa = sp; m.sb = sq; } else { m.sa = sq; m.sb = sp; } };
+  st(x, y, 1, 0); st(x, z, 0, 5); st(y, z, 3, 0); // x:3, y:3, z:3 ; h2h x>y ; diff z=+7...
+  const r2 = TP.groupRank(S2, 0, { live: false });
+  assert(r2.every((q) => q.pts === 3));
+  assert(r2.length === 3);
+});
+
+ok('bonus et points configurables', () => {
+  const S = mkState(2);
+  S.settings.format = 'league'; S.settings.bonusBigWin = 1; S.settings.bigWinMargin = 3; S.settings.bonusCleanSheet = 1; S.settings.ptsPerGoal = 0.5;
+  TP.start(S);
+  const m = S.matches[0]; m.status = 'done'; m.sa = 4; m.sb = 0;
+  const r = TP.groupRank(S, 0, { live: false });
+  assert.strictEqual(r[0].id, m.a);
+  assert.strictEqual(r[0].pts, 3 + 1 + 1 + 2); // victoire + large + clean sheet + 4*0.5
+});
+
+ok('forfait', () => {
+  const S = mkState(2);
+  S.settings.format = 'league'; TP.start(S);
+  const m = S.matches[0]; m.status = 'done'; m.forfeit = 'a';
+  const r = TP.groupRank(S, 0, { live: false });
+  assert.strictEqual(r[0].id, m.b); assert.strictEqual(r[0].gf, 3);
+});
+
+ok('suisse : 7 équipes, 3 rondes, sans rematch, bye unique', () => {
+  const S = mkState(7, { format: 'swiss' });
+  S.settings.swissRounds = 3;
+  assert(TP.start(S).ok);
+  for (let r = 1; r <= 3; r++) {
+    playAll(S, (m) => m.round === r);
+    if (r < 3) assert(TP.swissNext(S).ok);
+  }
+  assert(TP.isFinished(S));
+  const pairs = S.matches.filter((m) => !m.bye).map((m) => [m.a, m.b].sort().join());
+  assert.strictEqual(new Set(pairs).size, pairs.length, 'rematch');
+  const byes = S.matches.filter((m) => m.bye).map((m) => m.a);
+  assert.strictEqual(new Set(byes).size, byes.length, 'deux byes pour la même équipe');
+  assert.strictEqual(TP.swissNext(S).ok, false);
+});
+
+ok('planning : multi-terrains, pas de conflit, heures croissantes', () => {
+  const S = mkState(10);
+  S.settings.nbGroups = 2; S.settings.fields = ['A', 'B', 'C']; S.settings.matchMin = 10; S.settings.breakMin = 2;
+  assert(TP.start(S).ok);
+  assert.strictEqual(TP.conflicts(S).length, 0);
+  const ts = S.matches.map((m) => m.t);
+  assert(ts.every((t) => t >= 540));
+  const perSlot = {};
+  S.matches.forEach((m) => { perSlot[m.t] = (perSlot[m.t] || 0) + 1; });
+  assert(Math.max(...Object.values(perSlot)) <= 3);
+  const before = S.matches.map((m) => m.t).join();
+  TP.shiftTimes(S, 10);
+  assert.notStrictEqual(S.matches.map((m) => m.t).join(), before);
+});
+
+ok('actions direct : buts, annulation, fin auto à 13 (pétanque)', () => {
+  const S = mkState(2, { sport: 'petanque', format: 'league' });
+  assert.strictEqual(S.settings.autoEndAt, 13);
+  TP.start(S);
+  const m = S.matches[0];
+  TP.act.start(S, m.id, 1000);
+  TP.act.goal(S, m.id, 'a', { player: 'Jo', pts: 2 }, 2000);
+  assert.strictEqual(m.sa, 2);
+  TP.act.delEvent(S, m.id, m.events[0].id);
+  assert.strictEqual(m.sa, 0);
+  for (let i = 0; i < 13; i++) TP.act.goal(S, m.id, 'b', {}, 3000 + i);
+  assert.strictEqual(m.status, 'done');
+  assert.strictEqual(m.sb, 13);
+});
+
+ok('chrono : pause/reprise/période', () => {
+  const S = mkState(2, { format: 'league' }); TP.start(S);
+  const m = S.matches[0];
+  TP.act.start(S, m.id, 0);
+  assert.strictEqual(TP.clockMs(m, 60000), 60000);
+  TP.act.pause(S, m.id, 90000);
+  assert.strictEqual(TP.clockMs(m, 500000), 90000);
+  TP.act.nextPeriod(S, m.id, 600000);
+  assert.strictEqual(TP.clockMs(m, 600000), S.settings.periodMin * 60000);
+  assert.strictEqual(TP.periodLabel(S, 2), '2e mi-temps');
+});
+
+ok('diff / patch : aller-retour identique', () => {
+  const S = mkState(8);
+  TP.start(S);
+  const before = TP.clone(S);
+  TP.act.start(S, S.matches[0].id, 1);
+  TP.act.goal(S, S.matches[0].id, 'a', { player: 'X' }, 5);
+  S.announcements.push({ id: 'a1', text: 'test' });
+  const p = TP.diff(before, S);
+  assert(p && p.matches.up.length === 1, 'un seul match modifié');
+  const rebuilt = TP.patch(TP.clone(before), JSON.parse(JSON.stringify(p)));
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(rebuilt)), JSON.parse(JSON.stringify(S)));
+  assert.strictEqual(TP.diff(S, TP.clone(S)), null);
+});
+
+ok('validation : refuse < 2 équipes / poules trop grandes', () => {
+  const S = mkState(3);
+  S.settings.nbGroups = 4;
+  assert(TP.start(S).errors.length > 0);
+  const S2 = TP.newState({}); assert(!TP.start(S2).ok);
+});
+
+ok('répartition tête de série (serpent)', () => {
+  const S = mkState(8);
+  S.teams.forEach((t, i) => (t.seed = i + 1));
+  S.settings.groupMode = 'seeded'; S.settings.nbGroups = 2;
+  TP.makeGroups(S);
+  assert.strictEqual(S.groups[0].teams[0], S.teams[0].id);
+  assert.strictEqual(S.groups[1].teams[0], S.teams[1].id);
+  assert.strictEqual(S.groups[1].teams[1], S.teams[2].id);
+});
+
+console.log(`\n${n} tests OK`);

@@ -1,0 +1,20 @@
+body { padding-bottom: 4rem; }
+#hd { display: flex; align-items: center; gap: .8rem; padding: .9rem 1rem; background: linear-gradient(135deg, var(--panel2), var(--bg)); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 20; }
+#hd .lg { font-size: 2rem; } #hd h1 { font-size: 1.5rem; font-weight: 800; text-transform: uppercase; line-height: 1; } #hd small { display: block; font-family: var(--fb); font-weight: 500; font-size: .8rem; text-transform: none; color: var(--mut); }
+#hd .sp { flex: 1; } #hd .st-dot { width: .7rem; height: .7rem; border-radius: 50%; background: var(--ok); } #hd .st-dot.off { background: var(--bad); }
+#ann .ann { margin: .6rem 1rem 0; }
+.wtabs { display: flex; gap: .3rem; overflow-x: auto; padding: .6rem 1rem; position: sticky; top: 3.7rem; z-index: 19; background: var(--bg); scrollbar-width: none; }
+.wtabs::-webkit-scrollbar { display: none; }
+.wtabs button { flex: none; border: 1px solid var(--line); background: var(--panel); border-radius: 99px; padding: .45em 1em; font-weight: 600; cursor: pointer; }
+.wtabs button.on { background: var(--acc); border-color: var(--acc); color: #fff; }
+#main { padding: .4rem 1rem 1rem; max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: .7rem; }
+#main h2 { font-family: var(--fh); font-size: 1.2rem; text-transform: uppercase; color: var(--acc2); margin-top: .6rem; }
+.mc { cursor: pointer; }
+.follow { display: flex; flex-wrap: wrap; gap: .4rem; }
+.follow button { border: 1px solid var(--line); background: var(--panel); padding: .35em .8em; border-radius: 99px; cursor: pointer; font-size: .9rem; }
+.follow button.on { border-color: #fbbf24; background: #fbbf2422; }
+.info { white-space: pre-wrap; line-height: 1.6; }
+.tl { border-left: 2px solid var(--line); padding-left: .9rem; margin-left: .4rem; display: flex; flex-direction: column; gap: .5rem; }
+.tl .it { position: relative; } .tl .it::before { content: ''; position: absolute; left: -1.28rem; top: .45em; width: .6rem; height: .6rem; border-radius: 50%; background: var(--acc); }
+.br { overflow-x: auto; }
+.share { position: fixed; right: .8rem; bottom: .8rem; z-index: 30; }

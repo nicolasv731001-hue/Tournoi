@@ -1,0 +1,13 @@
+{
+  "name": "tournoi-pro",
+  "version": "1.0.0",
+  "description": "Gestion de tournois en direct : écran animateur, écran d'affichage et suivi spectateurs par QR code",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node engine.test.js",
+    "build:single": "node build-single.js"
+  },
+  "engines": { "node": ">=18" },
+  "license": "MIT"
+}
