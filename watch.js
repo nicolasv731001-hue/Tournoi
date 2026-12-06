@@ -6,7 +6,10 @@
   const ID = location.pathname.split('/')[2];
   let S = null, net = null, tab = sessionStorage.getItem('tp_wtab') || 'home';
   let follow = []; try { follow = JSON.parse(localStorage.getItem('tp_follow_' + ID) || '[]'); } catch (e) { /* */ }
-  let seenEvent = null, open = null;
+  let seenEvent = null, open = null, soc = { board: [], mvp: {}, wall: [] }, myPred = { name: '', picks: {} }, installEv = null;
+  let CIDV = ''; try { CIDV = localStorage.getItem('tp_cid') || ''; if (!CIDV) { CIDV = 'v' + Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem('tp_cid', CIDV); } } catch (e) { CIDV = 'v' + Math.random().toString(36).slice(2) + 'xxxx'; }
+  let votedMap = {}; try { votedMap = JSON.parse(localStorage.getItem('tp_vote_' + ID) || '{}'); } catch (e) { /* */ }
+  const api = (p, body) => fetch(`/api/t/${ID}/${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({ ok: r.ok, j: await r.json().catch(() => ({})) }));
   const now = () => (net ? net.now() : Date.now());
   const saveFollow = () => { try { localStorage.setItem('tp_follow_' + ID, JSON.stringify(follow)); } catch (e) { /* */ } };
 
@@ -18,6 +21,13 @@
       if (S.ties.length && p.showBracket) t.push(['bracket', '🏆 Tableau']);
       if (S.settings.trackScorers && p.showScorers) t.push(['scorers', '⚽ Buteurs']);
     }
+    if (p.predictions) t.push(['pred', '🔮 Pronos']);
+    if (p.mvp && S.phase !== 'setup') t.push(['mvp', '⭐ Joueur du match']);
+    if (p.photos) t.push(['photos', '📸 Photos']);
+    if (p.showMenu && ((S.menu || {}).items || []).length) t.push(['menu', '🍔 Buvette']);
+    if (p.showStats && S.phase !== 'setup') t.push(['stats', '📈 Stats']);
+    if (p.showStats && (S.history || []).length) t.push(['hist', '📜 Palmarès']);
+    if (p.allowFollow) t.splice(1, 0, ['mine', '⭐ Mon équipe']);
     t.push(['teams', '👥 Équipes'], ['info', 'ℹ️ Infos']);
     return t;
   }
@@ -34,6 +44,7 @@
     if (mine.length) h += sect('⭐ Mes équipes', mcs(mine));
     h += sect('⏭ À suivre', mcs(TP.upcoming(S, 4)));
     h += sect('✅ Derniers résultats', mcs(TP.recent(S, 4)));
+    h += feedHtml();
     return h;
   }
   function liveTab() {
@@ -59,9 +70,121 @@
     return `<div class="card"><h3>${esc(S.meta.name)}</h3><div class="mut">${esc([S.meta.subtitle, S.meta.location, x.date, S.meta.organizer].filter(Boolean).join(' · '))}</div></div>
       ${S.public.info ? `<div class="card info">${esc(S.public.info)}</div>` : ''}
       <div class="card"><h3>Règlement du tournoi</h3><div class="info" style="font-size:.92rem">${esc(TP.rulesText(S))}</div></div>
+      <div class="card" style="text-align:center"><h3>📲 Installer l’appli</h3><p class="mut">Ajoutez le suivi à l’écran d’accueil de votre téléphone.</p><button class="btn pri" data-install="1">Installer</button></div>
       <div class="card" style="text-align:center"><h3>Partager</h3><div class="qrbox" id="wq" style="display:inline-block;margin:.6rem 0"></div><div><button class="btn" data-share="1">Partager le lien</button> <a class="btn ghost" href="/r/${ID}" target="_blank">Version imprimable</a></div></div>`;
   }
-  const V = { home, live: liveTab, table, sched, bracket: () => UI.bracket(S, { follow }), scorers: () => sect('Meilleurs marqueurs', `<div class="card">${UI.scorers(S, 20)}</div>`), teams: teamsTab, info: infoTab };
+
+
+  /* ---------- Mon équipe, commentaires, alertes ---------- */
+  function mine() {
+    if (!follow.length) return `<div class="card"><h3>⭐ Choisissez votre équipe</h3><div class="follow">${S.teams.map((t) => `<button data-f="${t.id}">☆ ${esc(t.name)}</button>`).join('')}</div></div>`;
+    let h = '';
+    follow.forEach((id) => {
+      const t = TP.team(S, id); if (!t) return;
+      const ms = S.matches.filter((m) => !m.bye && m.a && m.b && (m.a === id || m.b === id)).sort(TP.sortByTime);
+      const nx = ms.find((m) => m.status !== 'done');
+      const fieldName = (m) => (S.settings.fields.length > 1 && m.field != null ? ' · 📍 ' + esc(TP.fieldName(S, m.field)) : '');
+      h += `<div class="card"><h3>${UI.tm(S, id)}</h3>${nx ? `<div style="margin:.4rem 0"><b>${nx.status === 'live' ? '🔴 En cours' : '⏭ Prochain match'}</b> : ${esc(TP.fmtT(nx.t))}${fieldName(nx)}<br>${esc(TP.sideName(S, nx, 'a'))} – ${esc(TP.sideName(S, nx, 'b'))}</div>` : '<div class="mut">Plus de match à jouer pour le moment.</div>'}</div>`;
+      h += sect('Ses matchs', mcs(ms));
+      const opp = [...new Set(ms.map((m) => (m.a === id ? m.b : m.a)))].filter(Boolean);
+      if (opp.length) h += `<div class="card"><h3>Adversaires</h3>${opp.map((o) => `<div style="padding:.2rem 0">${UI.tm(S, o)}</div>`).join('')}</div>`;
+    });
+    if (S.phase !== 'setup') h += sect('Classements', `<div style="display:flex;flex-direction:column;gap:.8rem">${UI.allStandings(S, { follow })}</div>`);
+    h += `<div class="card" style="text-align:center"><h3>🔔 Alertes sur le téléphone</h3><p class="mut">Recevez une notification quand votre équipe marque, même écran verrouillé.</p><button class="btn pri" data-pushon="1">Activer les alertes</button><div id="pushst" class="mut" style="margin-top:.4rem"></div></div>`;
+    return h;
+  }
+  const feedHtml = () => ((S.feed || []).length ? sect('💬 En direct de la salle', (S.feed || []).slice(0, 6).map((f) => `<div class="card" style="padding:.6rem .8rem">${esc(f.text)} <small class="mut">${new Date(f.ts).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</small></div>`).join('')) : '');
+  const b64u = (b) => Uint8Array.from(atob((b + '='.repeat((4 - b.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+  async function pushSync(ask) {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) { if (ask) UI.toast('Alertes non prises en charge par ce navigateur (sur iPhone : installez d’abord l’appli sur l’écran d’accueil).', 'warn', 7000); return; }
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        if (!ask) return;
+        if (Notification.permission === 'default') await Notification.requestPermission();
+        if (Notification.permission !== 'granted') return UI.toast('Notifications refusées', 'warn');
+        const k = (await (await fetch('/api/push/key')).json()).key;
+        sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(k) });
+      }
+      const r = await api('push', { sub: sub.toJSON(), teams: follow });
+      const st = $('#pushst'); if (st) st.textContent = r.ok ? '✔ Alertes activées pour ' + follow.length + ' équipe(s)' : 'Erreur';
+      if (ask && r.ok) UI.toast('Alertes activées 🔔', 'ok');
+    } catch (e) { if (ask) UI.toast('Impossible d’activer les alertes', 'bad'); }
+  }
+
+  /* ---------- pronostics, vote, photos, buvette ---------- */
+  function pred() {
+    const open = S.matches.filter((m) => !m.bye && m.a && m.b && m.status === 'scheduled').sort(TP.sortByTime).slice(0, 12);
+    const x = S.settings;
+    let h = `<div class="card"><h3>🔮 Faites vos pronostics</h3><p class="mut">Devinez le score avant le coup d’envoi : ${x.predExact} pts pour le score exact, ${x.predOutcome} pt pour le bon résultat.</p>
+      <div class="fld"><label>Votre pseudo</label><input type="text" id="pn" maxlength="20" value="${esc(myPred.name)}" placeholder="Ex : Lucas"></div></div>`;
+    h += open.map((m) => { const p = myPred.picks[m.id] || ['', '']; return `<div class="card" data-pm="${m.id}"><div class="mut">${esc(TP.fmtT(m.t))} · ${esc(TP.matchLabel(S, m))}</div><div style="display:grid;grid-template-columns:1fr 3.5em auto 3.5em 1fr;gap:.4rem;align-items:center;text-align:center"><b>${esc(TP.sideName(S, m, 'a'))}</b><input type="number" inputmode="numeric" min="0" max="99" data-pk="a" value="${p[0]}"><span>–</span><input type="number" inputmode="numeric" min="0" max="99" data-pk="b" value="${p[1]}"><b>${esc(TP.sideName(S, m, 'b'))}</b></div></div>`; }).join('') || '<div class="empty">Plus de match à pronostiquer pour l’instant.</div>';
+    if (open.length) h += '<button class="btn pri lg block" data-predsave="1">Enregistrer mes pronostics</button>';
+    const mine = Object.entries(myPred.picks).map(([mid, pk]) => { const m = TP.match(S, mid); const v = m && TP.predPoints(S, m, pk); return v == null ? '' : `<div class="card" style="display:flex;justify-content:space-between"><span>${esc(TP.sideName(S, m, 'a'))} ${TP.effScore(m, S).join('–')} ${esc(TP.sideName(S, m, 'b'))} <small class="mut">(vous : ${pk[0]}–${pk[1]})</small></span><b>${v > 0 ? '+' + v : '0'}</b></div>`; }).join('');
+    if (mine) h += `<h2>Mes points</h2>${mine}`;
+    h += `<h2>🏅 Classement</h2><div class="card">${soc.board.length ? `<table class="st"><thead><tr><th>#</th><th class="tn">Pseudo</th><th>Pts</th></tr></thead><tbody>${soc.board.slice(0, 20).map((r, i) => `<tr ${r.cid === CIDV ? 'style="background:var(--panel2)"' : ''}><td class="pos">${i + 1}</td><td class="tn">${esc(r.name)}</td><td class="pts">${r.pts}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Personne n’a encore de points.</div>'}</div>`;
+    return h;
+  }
+  function mvp() {
+    const ms = S.matches.filter((m) => !m.bye && m.a && m.b && (m.status === 'live' || m.status === 'done')).sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0)).slice(0, 8);
+    if (!ms.length) return '<div class="empty"><b>⭐</b>Le vote ouvre dès le début d’un match.</div>';
+    return ms.map((m) => {
+      const r = soc.mvp[m.id], voted = votedMap[m.id];
+      const pl = [...(TP.team(S, m.a).players || []), ...(TP.team(S, m.b).players || [])];
+      if (!pl.length) return '';
+      return `<div class="card"><div class="mut">${esc(TP.sideName(S, m, 'a'))} ${TP.effScore(m, S).join('–')} ${esc(TP.sideName(S, m, 'b'))}</div><h3>Votre joueur du match</h3>
+        ${voted ? `<div class="mut">Merci pour votre vote ✔ (vous pouvez le changer)</div>` : ''}<div class="follow" style="margin:.5rem 0">${[['a', m.a], ['b', m.b]].map(([, id]) => (TP.team(S, id).players || []).map((p) => `<button class="${voted === p.id ? 'on' : ''}" data-vote="${p.id}" data-vm="${m.id}">${p.num != null ? '#' + p.num + ' ' : ''}${esc(p.name)}</button>`).join('')).join('')}</div>
+        ${r ? `<small class="mut">En tête : <b>${esc(r.list[0].name)}</b> (${r.list[0].n}/${r.total})</small>` : ''}</div>`;
+    }).join('') || '<div class="empty">Aucune liste de joueurs.</div>';
+  }
+  function photos() {
+    return `<div class="card"><h3>📸 Mur de photos</h3><p class="mut">Envoyez vos meilleures photos : après validation par l’organisateur, elles défilent sur l’écran géant.</p>
+      <div class="fld"><label>Votre prénom</label><input type="text" id="phn" maxlength="20"></div><div class="fld"><label>Légende (facultatif)</label><input type="text" id="phc" maxlength="80"></div>
+      <label class="btn pri block" style="cursor:pointer">📷 Choisir / prendre une photo<input type="file" id="phf" accept="image/*" hidden></label><div id="phs" style="margin-top:.6rem"></div></div>
+      ${(soc.wall || []).length ? `<h2>Déjà sur le mur</h2><div style="display:grid;grid-template-columns:1fr 1fr;gap:.5rem">${soc.wall.map((w) => `<img src="/api/t/${ID}/photo/${w.id}" style="width:100%;border-radius:10px;aspect-ratio:1;object-fit:cover" alt="">`).join('')}</div>` : ''}`;
+  }
+  function menu() {
+    const mn = S.menu || {};
+    return `<div class="card"><h3>🍔 Buvette</h3>${mn.hours ? `<div class="mut">${esc(mn.hours)}</div>` : ''}${mn.note ? `<div style="margin:.4rem 0;color:var(--acc2);font-weight:700">${esc(mn.note)}</div>` : ''}${(mn.items || []).map((l) => { const [n, p] = String(l).split('|').map((x) => x.trim()); return `<div style="display:flex;justify-content:space-between;padding:.35rem 0;border-top:1px solid var(--line)"><span>${esc(n)}</span><b>${esc(p || '')}</b></div>`; }).join('')}</div>`;
+  }
+  const stats = () => sect('Statistiques', UI.statsHtml(S));
+  const hist = () => sect('Palmarès', `<div class="card">${UI.historyHtml(S)}</div>`);
+  async function loadSocial() { try { const r = await fetch(`/api/t/${ID}/social`, { cache: 'no-store' }); if (r.ok) { soc = await r.json(); if (['pred', 'mvp', 'photos'].includes(tab) && !document.activeElement.matches('input')) render(); } } catch (e) { /* */ } }
+  async function loadMine() { try { const r = await fetch(`/api/t/${ID}/pred?cid=${encodeURIComponent(CIDV)}`); if (r.ok) myPred = await r.json(); } catch (e) { /* */ } }
+  function shrink(file) {
+    return new Promise((res, rej) => {
+      const img = new Image(), u = URL.createObjectURL(file);
+      img.onload = () => { const k = Math.min(1, 1280 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(u); let q = 0.8, d = c.toDataURL('image/jpeg', q); while (d.length > 380000 && q > 0.3) { q -= 0.1; d = c.toDataURL('image/jpeg', q); } res(d); };
+      img.onerror = () => rej(new Error('image')); img.src = u;
+    });
+  }
+  document.addEventListener('change', async (e) => {
+    if (e.target.id !== 'phf' || !e.target.files[0]) return;
+    const st = $('#phs'); st.textContent = 'Envoi…';
+    try {
+      const img = await shrink(e.target.files[0]);
+      const r = await api('photo', { img, name: $('#phn').value, caption: $('#phc').value });
+      st.innerHTML = r.ok ? '<div class="msg ok">✔ Photo envoyée ! Elle apparaîtra après validation.</div>' : `<div class="msg err">${esc(r.j.error || 'Erreur')}</div>`;
+    } catch (er) { st.innerHTML = '<div class="msg err">Image illisible.</div>'; }
+  });
+  document.addEventListener('click', async (e) => {
+    const v = e.target.closest('[data-vote]');
+    if (v) { const r = await api('vote', { cid: CIDV, match: v.dataset.vm, pid: v.dataset.vote }); if (r.ok) { votedMap[v.dataset.vm] = v.dataset.vote; try { localStorage.setItem('tp_vote_' + ID, JSON.stringify(votedMap)); } catch (x) { /* */ } UI.toast('Vote enregistré ⭐', 'ok'); loadSocial(); render(); } else UI.toast(r.j.error || 'Erreur', 'bad'); return; }
+    if (e.target.closest('[data-predsave]')) {
+      const name = $('#pn').value.trim(); if (name.length < 2) return UI.toast('Choisissez un pseudo', 'warn');
+      const picks = {}; document.querySelectorAll('[data-pm]').forEach((c) => { const a = c.querySelector('[data-pk=a]').value, b = c.querySelector('[data-pk=b]').value; if (a !== '' && b !== '') picks[c.dataset.pm] = [a, b]; });
+      const r = await api('pred', { cid: CIDV, name, picks });
+      if (r.ok) { myPred = { name, picks: Object.assign({}, myPred.picks, r.j.picks) }; UI.toast(`${r.j.saved} pronostic(s) enregistré(s) ✔`, 'ok'); loadSocial(); } else UI.toast(r.j.error || 'Erreur', 'bad');
+    }
+    if (e.target.closest('[data-pushon]')) return pushSync(true);
+    if (e.target.closest('[data-install]')) { if (installEv) { installEv.prompt(); installEv = null; } else alert('Sur iPhone : touchez le bouton Partager puis « Sur l’écran d’accueil ». Sur Android : menu ⋮ puis « Installer l’application ».'); }
+  });
+  document.addEventListener('input', (e) => { const i = e.target; if (i.dataset && i.dataset.pk) { const c = i.closest('[data-pm]'), a = c.querySelector('[data-pk=a]').value, b = c.querySelector('[data-pk=b]').value; myPred.picks[c.dataset.pm] = [a, b]; } if (i.id === 'pn') myPred.name = i.value; });
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEv = e; if (S) render(); });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  { const l = document.createElement('link'); l.rel = 'manifest'; l.href = `/manifest/${ID}.webmanifest`; document.head.appendChild(l); }
+  const V = { mine, pred, mvp, photos, menu, stats, hist, home, live: liveTab, table, sched, bracket: () => UI.bracket(S, { follow }), scorers: () => sect('Meilleurs marqueurs', `<div class="card">${UI.scorers(S, 20)}</div>`), teams: teamsTab, info: infoTab };
 
   function render() {
     if (!S) return;
@@ -71,6 +194,8 @@
     const T = tabs(); if (!T.some((t) => t[0] === tab)) tab = 'home';
     $('#nav').innerHTML = T.map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-t="${k}">${l}</button>`).join('');
     $('#ann').innerHTML = UI.activeAnnouncements(S, now()).map((a) => `<div class="ann ${a.level}">📣 ${esc(a.text)}</div>`).join('');
+    const ae = document.activeElement;
+    if (ae && /^(INPUT|TEXTAREA)$/.test(ae.tagName) && ['pred', 'photos'].includes(tab) && $('#main').contains(ae)) return;
     const y = scrollY;
     $('#main').innerHTML = V[tab]();
     scrollTo(0, y);
@@ -96,6 +221,7 @@
     if (f) {
       const id = f.dataset.f; follow = follow.includes(id) ? follow.filter((x) => x !== id) : follow.concat(id); saveFollow();
       if (follow.length && window.Notification && Notification.permission === 'default') Notification.requestPermission();
+      pushSync(false);
       return render();
     }
     if (e.target.closest('[data-share]')) {
@@ -107,9 +233,11 @@
   net = UI.connect({
     id: ID, role: 'watch',
     onState: (st) => { const first = !S; S = st; if (first) { $('#boot').remove(); $('#hd').hidden = false; $('#nav').hidden = false; $('#main').hidden = false; } render(); notify(S.event); },
+    onSocial: () => loadSocial(),
     onStatus: (s) => { const d = document.querySelector('.st-dot'); if (d) d.classList.toggle('off', s === 'off'); },
     onGone: () => { document.body.innerHTML = '<div class="empty" style="padding-top:25vh"><b>🛑</b>Ce tournoi n’existe pas ou a été supprimé.<br><br><a class="btn" href="/">Accueil</a></div>'; },
   });
+  loadSocial(); loadMine();
   setInterval(() => { if (S) UI.tick(document, S, now()); }, 1000);
   setInterval(() => { if (S && UI.activeAnnouncements(S, now()).length !== document.querySelectorAll('#ann .ann').length) render(); }, 10000);
 })();

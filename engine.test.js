@@ -247,4 +247,87 @@ ok('répartition tête de série (serpent)', () => {
   assert.strictEqual(S.groups[1].teams[1], S.teams[2].id);
 });
 
+console.log('Nouveautés');
+[8, 6, 3, 5].forEach((N) => ok(`double élimination ${N} équipes : tous les matchs, champion, classement`, () => {
+  const S = mkState(N, { format: 'ko' });
+  S.settings.koType = 'double'; S.settings.gfReset = true;
+  assert.ok(TP.start(S).ok);
+  assert.ok(S.ties.some((t) => t.id === 'GF1'));
+  // le gagnant du tableau principal gagne toujours (pas de reset)
+  playAll(S, null, (m, sa, sb) => (m.a < m.b ? [sa + 1, sb] : [sa, sb + 1]));
+  TP.refreshKO(S);
+  assert.ok(TP.isFinished(S), 'tournoi terminé');
+  const fr = TP.finalRanking(S);
+  assert.strictEqual(fr[0].ids.length, 1);
+  assert.strictEqual(new Set(fr.flatMap((r) => r.ids)).size, N, 'chaque équipe classée une fois');
+}));
+ok('double élimination : reset de la finale quand le tableau des perdants gagne', () => {
+  const S = mkState(4, { format: 'ko' });
+  S.settings.koType = 'double'; S.settings.gfReset = true;
+  TP.start(S);
+  let gfPlayed = 0;
+  playAll(S, null, (m, sa, sb) => {
+    const t = TP.tie(S, m.tie);
+    if (t.id === 'GF1') { gfPlayed++; return [0, 1]; } // le gagnant du tableau des perdants gagne
+    if (t.id === 'GF2') return [1, 0];
+    return [sa + 1, sb];
+  });
+  TP.refreshKO(S);
+  const gf2 = TP.tie(S, 'GF2');
+  assert.notStrictEqual(gf2.status, 'void');
+  assert.ok(gf2.winner && TP.isFinished(S));
+});
+ok('double élimination : finale non rejouée si le tableau principal gagne', () => {
+  const S = mkState(4, { format: 'ko' });
+  S.settings.koType = 'double'; TP.start(S);
+  playAll(S, null, (m, sa, sb) => { const t = TP.tie(S, m.tie); return t.id === 'GF1' ? [1, 0] : [sa + 1, sb]; });
+  TP.refreshKO(S);
+  assert.strictEqual(TP.tie(S, 'GF2').status, 'void');
+  assert.ok(TP.isFinished(S));
+  assert.ok(S.matches.filter((m) => m.tie === 'GF2').every((m) => m.bye));
+});
+ok('suspensions : rouge = 1 match, 2 jaunes = 1 match', () => {
+  const S = mkState(4, { format: 'league' });
+  S.settings.suspensions = true; S.settings.suspYellows = 2; S.settings.suspRed = 1;
+  TP.start(S);
+  const t = S.teams[0]; t.players = TP.parsePlayers('10 Durand\n7 Martin');
+  const [d, mt] = t.players;
+  const ms = S.matches.filter((m) => m.a === t.id || m.b === t.id).sort((a, b) => a.round - b.round);
+  const side = (m) => (m.a === t.id ? 'a' : 'b');
+  TP.act.start(S, ms[0].id, 1); TP.act.card(S, ms[0].id, side(ms[0]), 'red', d.name, 2, d.id);
+  TP.act.card(S, ms[0].id, side(ms[0]), 'yellow', mt.name, 3, mt.id); TP.act.end(S, ms[0].id, 4);
+  assert.deepStrictEqual(TP.suspensions(S, t.id).map((x) => x.name), ['Durand']);
+  TP.act.start(S, ms[1].id, 5); TP.act.card(S, ms[1].id, side(ms[1]), 'yellow', mt.name, 6, mt.id); TP.act.end(S, ms[1].id, 7);
+  assert.deepStrictEqual(TP.suspensions(S, t.id).map((x) => x.name), ['Martin']);
+});
+ok('pronostics : exact 3, bon résultat 1, sinon 0', () => {
+  const S = mkState(4, { format: 'league' }); TP.start(S);
+  const m = S.matches[0]; TP.act.start(S, m.id, 1); m.sa = 2; m.sb = 1; TP.act.end(S, m.id, 2);
+  const preds = { u1: { name: 'A', picks: { [m.id]: [2, 1] } }, u2: { name: 'B', picks: { [m.id]: [3, 0] } }, u3: { name: 'C', picks: { [m.id]: [0, 0] } } };
+  const b = TP.predBoard(S, preds);
+  assert.deepStrictEqual(b.map((r) => [r.name, r.pts]), [['A', 3], ['B', 1], ['C', 0]]);
+});
+ok('MVP, stats et palmarès', () => {
+  const S = mkState(4, { format: 'league' }); TP.start(S);
+  S.teams[0].players = TP.parsePlayers('9 Zed');
+  const m = S.matches.find((x) => x.a === S.teams[0].id || x.b === S.teams[0].id);
+  TP.act.start(S, m.id, 1); TP.act.goal(S, m.id, m.a === S.teams[0].id ? 'a' : 'b', { player: 'Zed', pid: S.teams[0].players[0].id }, 2); TP.act.end(S, m.id, 3);
+  const r = TP.mvpResults(S, { [m.id]: { c1: S.teams[0].players[0].id, c2: S.teams[0].players[0].id } });
+  assert.strictEqual(r[m.id].list[0].n, 2);
+  const st = TP.stats(S); assert.strictEqual(st.goals, 1); assert.strictEqual(st.played, 1);
+  S.meta.edition = 3; TP.archiveEdition(S); assert.strictEqual(S.history[0].edition, 3);
+});
+ok('retards, échange et forfait', () => {
+  const S = mkState(4, { format: 'league' }); TP.start(S);
+  const ms = S.matches.filter((m) => !m.bye).sort(TP.sortByTime);
+  const t0 = ms[0].t, t1 = ms[1].t;
+  assert.ok(TP.shiftSchedule(S, 10, 0) >= 2); assert.strictEqual(ms[0].t, t0 + 10);
+  assert.ok(TP.swapMatches(S, ms[0].id, ms[1].id)); assert.strictEqual(ms[0].t, t1 + 10);
+  assert.ok(TP.declareForfeit(S, ms[2].id, 'a', 5));
+  const e = TP.effScore(ms[2], S); assert.ok(e[1] > e[0]); assert.strictEqual(ms[2].status, 'done');
+  const rows = TP.computeRows(S.teams.map((t) => t.id), S.matches, S.settings, {});
+  assert.ok(rows[ms[2].b].w === 1);
+  const H = TP.hydrate(JSON.parse(JSON.stringify(S))); assert.deepStrictEqual(H.waits, {}); assert.strictEqual(H.shootout, null);
+});
+
 console.log(`\n${n} tests OK`);

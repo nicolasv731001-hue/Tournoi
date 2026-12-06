@@ -114,6 +114,7 @@ label.f { display: block; font-size: .82rem; color: var(--mut); font-weight: 600
 /* ---------- tableau final ---------- */
 .br { display: flex; gap: 1.6em; overflow-x: auto; padding: .4em .2em 1em; align-items: stretch; }
 .br-col { display: flex; flex-direction: column; justify-content: space-around; gap: .8em; min-width: 14.5em; flex: 1; }
+.br-t { font-size: 1.15rem; margin: .8em 0 .3em; color: var(--acc2); }
 .br-col h5 { text-align: center; font-family: var(--fh); font-size: 1rem; color: var(--mut); text-transform: uppercase; letter-spacing: .08em; }
 .tie { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; position: relative; }
 .tie.live { border-color: var(--live); }
@@ -150,3 +151,16 @@ label.f { display: block; font-size: .82rem; color: var(--mut); font-weight: 600
 .ann.urgent { background: #ef444422; border-color: var(--bad); }
 
 @media print { body { background: #fff; color: #000; } }
+
+/* boutons dans les colonnes de cartes : pleine largeur, texte qui passe à la ligne */
+.col > .btn, .col > label.btn, .col > a.btn { width: 100%; white-space: normal; text-align: center; line-height: 1.25; }
+.grid > * { min-width: 0; }
+.card { min-width: 0; }
+.btn { max-width: 100%; }
+.grid > .card + .card, .grid > .card { margin-top: 0; }
+
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(7em, 1fr)); gap: .5em; }
+.stt { background: var(--panel); border: 1px solid var(--line); border-radius: var(--rs); padding: .6em; text-align: center; }
+.stt b { display: block; font-family: var(--fh); font-size: 2rem; } .stt small { color: var(--mut); }
+.inb { display: flex; gap: .6em; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+.badge { background: var(--live); color: #fff; border-radius: 999px; padding: 0 .5em; font-size: .75rem; margin-left: .3em; }

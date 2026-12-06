@@ -8,14 +8,15 @@
   let S = null, token = null, net = null;
   let tab = localStorage.getItem('tp_tab') || 'live';
   let conn = 'off', pres = { control: 0, display: 0, watch: 0 };
-  let dirty = false, inflight = false, saveTimer = null, lanInfo = null, tickTimer = null;
+  let inboxN = 0, inboxItems = [], keysData = null, dirty = false, inflight = false, saveTimer = null, lanInfo = null, tickTimer = null;
   const hist = [], redo = [];
   const openSec = new Set(['gen']);
   const mf = { stage: 'all', group: 'all', status: 'all', q: '' };
   const now = () => (net ? net.now() : Date.now());
   const A = {};
 
-  const SCENES = { live: 'En direct', standings: 'Classements', next: 'Prochains matchs', results: 'Derniers résultats', bracket: 'Phase finale', scorers: 'Buteurs', qr: 'QR code', sponsors: 'Partenaires', message: 'Message', podium: 'Podium' };
+  const SCENES = { live: 'En direct', standings: 'Classements', next: 'Prochains matchs', results: 'Derniers résultats', bracket: 'Phase finale', scorers: 'Buteurs', qr: 'QR code', sponsors: 'Partenaires', message: 'Message', podium: 'Podium', menu: 'Buvette', wall: 'Mur de photos', mvp: 'Joueur du match', predictions: 'Pronostics', history: 'Palmarès' };
+  const SOUNDS = [['horn', 'Corne de but'], ['whistle', 'Coup de sifflet'], ['beep', 'Bip'], ['chime', 'Carillon'], ['none', 'Aucun']];
   const THEMES = [['night', 'Nuit (bleu)'], ['day', 'Jour (clair)'], ['stadium', 'Stade (vert)'], ['flame', 'Flamme (rouge)'], ['gold', 'Or & noir']];
 
   /* ============ Utilitaires ============ */
@@ -91,7 +92,7 @@
   /* ============ En-tête ============ */
   function visibleTabs() {
     const x = S.settings;
-    const t = [['live', '🎙️', 'Direct'], ['teams', '👥', 'Équipes'], ['settings', '⚙️', 'Paramètres'], ['matches', '📅', 'Matchs'], ['tables', '📊', 'Classements']];
+    const t = [['live', '🎙️', 'Direct'], ['teams', '👥', 'Équipes'], ['inbox', '📥', 'Demandes' + (inboxN ? `<span class="badge">${inboxN}</span>` : '')], ['settings', '⚙️', 'Paramètres'], ['matches', '📅', 'Matchs'], ['tables', '📊', 'Classements']];
     if (x.format === 'ko' || (x.format === 'groups' && x.koEnabled)) t.push(['bracket', '🏆', 'Phase finale']);
     t.push(['display', '📺', 'Affichage'], ['share', '🔗', 'Partage'], ['data', '💾', 'Données']);
     return t;
@@ -149,6 +150,7 @@
     if (el.dataset && el.dataset.mfilter) { mf[el.dataset.mfilter] = el.value; return render(); }
     if (el.dataset && el.dataset.mf) return matchField(el);
     if (el.dataset && el.dataset.pen) return penField(el);
+    if (el.dataset && el.dataset.pl) return playersField(el);
     if (!el.dataset || el.dataset.p === undefined) return;
     const t = el.dataset.t;
     let v;
@@ -286,7 +288,7 @@
       (tb.length ? `<h2 class="sec">⚖️ À départager</h2>${tb.map(penBox).join('')}` : '') +
       `<h2 class="sec">🔴 En direct <small class="mut">${lives.length} match(s)</small></h2>` +
       (lives.length ? lives.map(liveCard).join('') : '<div class="empty"><b>⏸</b>Aucun match en cours. Lancez le prochain ci-dessous.</div>') +
-      `<h2 class="sec">⏭ À suivre</h2>${nextList()}` + announceBox();
+      `<h2 class="sec">⏭ À suivre</h2>${nextList()}` + extrasBox() + announceBox();
   }
 
   /* ---- actions du direct ---- */
@@ -298,7 +300,16 @@
     tab = 'live'; render();
   };
   A.demo = () => mutate((s) => TP.demoTeams(s, 8));
-  A.startM = (d) => mutate((s) => TP.act.start(s, d.id, now()));
+  const cdT = {};
+  A.startM = (d) => {
+    const sec = S.settings.countdownSec | 0;
+    if (cdT[d.id]) { clearTimeout(cdT[d.id]); delete cdT[d.id]; return mutate((s) => TP.act.start(s, d.id, now())); }
+    if (sec > 0) {
+      mutate((s) => { s.event = { id: TP.uid('e'), type: 'countdown', ts: now(), sec, matchId: d.id, title: 'Coup d’envoi dans' }; }, { noHist: true });
+      UI.toast(`Compte à rebours ${sec} s… (cliquez encore pour démarrer tout de suite)`, 'ok', 3000);
+      cdT[d.id] = setTimeout(() => { delete cdT[d.id]; const m = getM(d.id); if (m && m.status === 'scheduled') mutate((s) => TP.act.start(s, d.id, now())); }, sec * 1000);
+    } else mutate((s) => TP.act.start(s, d.id, now()));
+  };
   A.pause = (d) => mutate((s) => TP.act.pause(s, d.id, now()));
   A.resume = (d) => mutate((s) => TP.act.resume(s, d.id, now()));
   A.nextP = (d) => mutate((s) => TP.act.nextPeriod(s, d.id, now()));
@@ -306,25 +317,45 @@
   A.setMinute = async (d) => { const v = await ask('Régler le chrono', 'Minute de jeu', String(Math.floor(TP.clockMs(getM(d.id), now()) / 60000))); if (v == null || isNaN(parseInt(v, 10))) return; mutate((s) => TP.act.setMinute(s, d.id, parseInt(v, 10), now())); };
   A.endM = (d) => { const m = getM(d.id); if (!confirm(`Terminer le match ${TP.sideName(S, m, 'a')} ${m.sa || 0}–${m.sb || 0} ${TP.sideName(S, m, 'b')} ?`)) return; mutate((s) => TP.act.end(s, d.id, now())); };
   A.reopenM = (d) => mutate((s) => TP.act.reopen(s, d.id, now()));
+  function pickPlayer(teamId, title, extra) {
+    const t = TP.team(S, teamId), pl = (t && t.players) || [];
+    return new Promise((res) => {
+      const sus = S.settings.suspensions ? TP.suspensions(S, teamId, null) : [];
+      const m = modal(`<h3>${esc(title)}</h3>${sus.length ? `<div class="lockn" style="margin-bottom:.6em">Suspendus : ${sus.map((x) => esc(x.name)).join(', ')}</div>` : ''}<div class="row" style="flex-wrap:wrap;gap:.4em;margin-bottom:.7em">${pl.map((p) => `<button class="btn" data-pp="${p.id}">${p.num != null ? '#' + p.num + ' ' : ''}${esc(p.name)}</button>`).join('')}</div>${extra || ''}<div class="fld"><label class="f">Autre joueur (facultatif)</label><input type="text" id="ppn" maxlength="40" autocomplete="off"></div><div class="acts"><button class="btn ghost" id="ppc">Annuler</button><button class="btn pri" id="ppo">Valider sans joueur / avec ce nom</button></div>`);
+      const done = (v) => { closeModal(); res(v); };
+      m.querySelectorAll('[data-pp]').forEach((b) => b.onclick = () => done({ pid: b.dataset.pp, player: '' }));
+      m.querySelector('#ppc').onclick = () => done(null);
+      m.querySelector('#ppo').onclick = () => done({ pid: null, player: m.querySelector('#ppn').value.trim() });
+    });
+  }
   A.goal = async (d) => {
     const m = getM(d.id);
-    let player = '';
-    if (S.settings.trackScorers && S.settings.askScorer) {
+    let player = '', pid = null;
+    const tid0 = d.side === 'a' ? m.a : m.b, t0 = TP.team(S, tid0);
+    if (S.settings.trackScorers && t0 && (t0.players || []).length && S.settings.askScorer) {
+      const r = await pickPlayer(tid0, 'Qui a marqué ? ' + t0.name); if (!r) return;
+      pid = r.pid; player = r.player;
+      const f = pid ? TP.findPlayer(S, pid) : null; if (f) player = f.p.name;
+    } else if (S.settings.trackScorers && S.settings.askScorer) {
       const tid = d.side === 'a' ? m.a : m.b;
       const known = [...new Set(S.matches.flatMap((x) => (x.events || []).filter((v) => v.type === 'goal' && v.player && (v.side === 'a' ? x.a : x.b) === tid).map((v) => v.player)))];
       player = await ask('Qui a marqué ?', 'Nom ou numéro du joueur (facultatif)', '', known);
       if (player === null) return;
     }
-    mutate((s) => TP.act.goal(s, d.id, d.side, { player, pts: +d.pts || 1 }, now()));
+    mutate((s) => TP.act.goal(s, d.id, d.side, { player, pid, pts: +d.pts || 1 }, now()));
   };
   A.minus = (d) => mutate((s) => {
     const m = TP.match(s, d.id), ev = (m.events || []).slice().reverse().find((v) => v.type === 'goal' && v.side === d.side);
     if (ev) TP.act.delEvent(s, d.id, ev.id); else { const k = d.side === 'a' ? 'sa' : 'sb'; m[k] = Math.max(0, (m[k] || 0) - 1); }
   });
   A.card = async (d) => {
-    let player = '';
-    if (S.settings.askScorer) { player = await ask(d.type === 'red' ? 'Carton rouge' : 'Carton jaune', 'Joueur (facultatif)', ''); if (player === null) return; }
-    mutate((s) => TP.act.card(s, d.id, d.side, d.type, player, now()));
+    let player = '', pid = null;
+    const mm = getM(d.id), tid = d.side === 'a' ? mm.a : mm.b, tt = TP.team(S, tid);
+    if (S.settings.askScorer && tt && (tt.players || []).length) {
+      const r = await pickPlayer(tid, (d.type === 'red' ? '🟥 Carton rouge — ' : '🟨 Carton jaune — ') + tt.name); if (!r) return;
+      pid = r.pid; player = r.player; const f = pid ? TP.findPlayer(S, pid) : null; if (f) player = f.p.name;
+    } else if (S.settings.askScorer) { player = await ask(d.type === 'red' ? 'Carton rouge' : 'Carton jaune', 'Joueur (facultatif)', ''); if (player === null) return; }
+    mutate((s) => TP.act.card(s, d.id, d.side, d.type, player, now(), pid));
   };
   A.delEv = (d) => { mutate((s) => TP.act.delEvent(s, d.id, d.ev)); };
   A.pinMatch = (d) => mutate((s) => { s.display.mode = 'match'; s.display.pinMatch = d.id; });
@@ -365,7 +396,15 @@
     ${lock ? '' : `<div class="card"><div class="row nw"><input type="text" id="newTeam" placeholder="Nom de l’équipe puis Entrée" maxlength="40" autocomplete="off"><button class="btn pri" data-a="addTeam">+ Ajouter</button></div>
       <details style="margin-top:.7em"><summary class="mut" style="cursor:pointer">Coller une liste d’équipes</summary><textarea id="bulk" rows="5" placeholder="Une équipe par ligne (ou séparées par des virgules)" style="margin:.5em 0"></textarea><button class="btn" data-a="bulkTeams">Ajouter la liste</button></details>
       <div class="row" style="margin-top:.7em"><button class="btn sm" data-a="demo">+ 8 équipes de démo</button><button class="btn sm" data-a="shuffleSeeds" ${S.teams.length < 2 ? 'disabled' : ''}>🎲 Tirer les têtes de série au sort</button><button class="btn sm ghost" data-a="clearSeeds">Effacer les séries</button></div></div>`}
-    <div class="card" style="margin-top:1em"><div class="trow h"><span></span><span>Équipe</span><span class="shortc">Code</span><span>Série</span><span>${manual ? 'Poule' : ''}</span><span></span></div>${rows || '<div class="empty">Aucune équipe pour l’instant.</div>'}</div>`;
+    <div class="card" style="margin-top:1em"><div class="trow h"><span></span><span>Équipe</span><span class="shortc">Code</span><span>Série</span><span>${manual ? 'Poule' : ''}</span><span></span></div>${rows || '<div class="empty">Aucune équipe pour l’instant.</div>'}</div>
+    ${S.teams.length ? `<h2 class="sec">🧑‍🤝‍🧑 Joueurs <small class="mut">un par ligne : « 10 Nom » — modifiable pendant le tournoi</small></h2><div class="grid g2">${S.teams.map((t) => `<div class="card"><h3>${UI.tm(S, t.id)}</h3><textarea data-pl="${t.id}" rows="5" placeholder="10 Martin&#10;7 Durand">${esc((t.players || []).map((p) => (p.num != null ? p.num + ' ' : '') + p.name).join('\n'))}</textarea>${S.settings.suspensions && started() ? (TP.suspensions(S, t.id, null).length ? `<small style="color:var(--bad)">Suspendus : ${TP.suspensions(S, t.id, null).map((x) => esc(x.name)).join(', ')}</small>` : '') : ''}</div>`).join('')}</div>` : ''}`;
+  }
+  function playersField(el) {
+    const txt = el.value, id = el.dataset.pl;
+    mutate((s) => {
+      const t = TP.team(s, id), old = t.players || [];
+      t.players = TP.parsePlayers(txt).map((p) => { const o = old.find((x) => x.name.toLowerCase() === p.name.toLowerCase()); if (o) p.id = o.id; return p; });
+    });
   }
   A.addTeam = () => { const i = $('#newTeam'); if (!i) return; const v = i.value.trim(); if (!v) return; const ok = mutate((s) => !!TP.addTeam(s, v)); if (!ok) UI.toast('Nom vide ou déjà utilisé', 'warn'); const n = $('#newTeam'); if (n) { n.value = ''; n.focus(); } };
   A.bulkTeams = () => { const v = $('#bulk').value.split(/[\n;,]+/).map((x) => x.trim()).filter(Boolean); if (!v.length) return; let n = 0; mutate((s) => v.forEach((x) => { if (TP.addTeam(s, x)) n++; })); UI.toast(`${n} équipe(s) ajoutée(s)`, 'ok'); };
@@ -421,7 +460,9 @@
         sel('settings.finalLegs', 'Finale', [['1', 'Match sec'], ['2', 'Aller-retour']], { t: 'int', dis: K }) +
         sel('settings.placement', 'Matchs de classement', [['none', 'Aucun'], ['third', 'Petite finale (3e place)'], ['top8', 'Petite finale + places 5 à 8']], { dis: K, h: 'Les places 5 à 8 demandent un tableau d’au moins 8 équipes sans exemptions.' }) +
         chk('settings.koPens', 'Tirs au but en cas d’égalité', { h: 'Sinon, vous désignez le vainqueur manuellement.' }) +
-        chk('settings.awayGoals', 'Règle des buts à l’extérieur (aller-retour)'), kn);
+        chk('settings.awayGoals', 'Règle des buts à l’extérieur (aller-retour)') +
+        sel('settings.koType', 'Type de tableau', [['single', 'Élimination directe'], ['double', 'Double élimination (tableau des perdants)']], { dis: K, h: 'En double élimination, chaque équipe doit perdre deux fois pour être éliminée. Match sec uniquement, pas de petite finale.' }) +
+        (x.koType === 'double' ? chk('settings.gfReset', 'Grande finale avec « reset »', { dis: K, h: 'Si le gagnant du tableau des perdants gagne la grande finale, un deuxième match est joué.' }) : ''), kn);
     }
     if (isS) h += sec('sw', '🔀 Système suisse', num('settings.swissRounds', 'Nombre de rondes', { min: 1, max: 15, dis: L }) + sel('settings.swissFirst', 'Première ronde', [['random', 'Au hasard'], ['seed', 'Par têtes de série (haut vs bas)']], { dis: L }) + sel('settings.swissBye', 'Exempt (nombre impair)', [['win', 'Compte comme une victoire'], ['draw', 'Compte comme un nul'], ['none', 'Aucun point']]), noteL);
     h += sec('plan', '📅 Planning',
@@ -436,11 +477,121 @@
       chk('settings.clockDown', 'Chrono à rebours (temps restant)') + chk('settings.clockContinuous', 'Chrono continu entre les périodes (45′ → 90′)') +
       chk('settings.trackScorers', `Suivre les ${u}s (événements, buteurs)`) + chk('settings.askScorer', 'Demander le nom du joueur à chaque marque') + chk('settings.cards', 'Cartons jaunes / rouges') +
       num('settings.autoEndAt', `Fin automatique à X ${u}s (0 = désactivé)`, { min: 0, h: 'Ex : 13 en pétanque, 10 au baby-foot.' }));
+    h += sec('reg', '📝 Inscriptions & capitaines',
+      chk('settings.regOpen', 'Inscriptions en ligne ouvertes', { h: 'Lien et QR code dans l’onglet Partage. Seulement avant le lancement.' }) +
+      chk('settings.regAuto', 'Accepter automatiquement (sans validation)') + num('settings.maxTeams', 'Nombre maximum d’équipes (0 = illimité)', { min: 0, max: 128 }) +
+      chk('settings.regPlayers', 'Exiger la liste des joueurs à l’inscription') +
+      sel('settings.reportMode', 'Score saisi par les capitaines', [['off', 'Désactivé'], ['validate', 'Les deux saisissent, vous validez'], ['auto', 'Validation automatique si les deux scores concordent']], { h: 'Pour les tournois sans arbitre. Chaque capitaine a un lien personnel (onglet Partage).' }));
+    h += sec('plyr', '🧑‍🤝‍🧑 Joueurs & suspensions',
+      chk('settings.suspensions', 'Suspensions automatiques', { h: 'Active le suivi des cartons par joueur. Les joueurs suspendus sont signalés dans les listes.' }) +
+      num('settings.suspYellows', 'Jaunes cumulés pour un match de suspension', { min: 1, max: 10 }) + num('settings.suspRed', 'Matchs de suspension après un rouge', { min: 0, max: 10 }));
+    h += sec('snd', '🔊 Sons & compte à rebours',
+      chk('display.sounds.on', 'Sons sur l’écran projeté', { h: 'Le navigateur de l’écran demande un clic une première fois pour autoriser le son.' }) + num('display.sounds.vol', 'Volume (0 à 1)', { f: 1, min: 0, max: 1, step: 0.1 }) +
+      sel('display.sounds.goal', 'Son de but', SOUNDS) + sel('display.sounds.end', 'Son de fin de match', SOUNDS) + sel('display.sounds.start', 'Son de coup d’envoi', SOUNDS) + sel('display.sounds.count', 'Son du compte à rebours', SOUNDS) +
+      txt('display.sounds.goalUrl', 'Musique de but personnalisée (adresse https://…mp3)', { max: 300 }) + txt('display.sounds.endUrl', 'Son de fin personnalisé (adresse)', { max: 300 }) + txt('display.sounds.startUrl', 'Son de début personnalisé (adresse)', { max: 300 }) +
+      num('settings.countdownSec', 'Compte à rebours avant le coup d’envoi (secondes, 0 = aucun)', { min: 0, max: 60 }));
+    h += sec('soc', '🎉 Public interactif',
+      chk('public.predictions', '🔮 Pronostics + classement des pronostiqueurs') + num('settings.predExact', 'Points : score exact', { min: 0 }) + num('settings.predOutcome', 'Points : bon résultat', { min: 0 }) +
+      chk('public.mvp', '⭐ Vote du joueur du match (nécessite les listes de joueurs)') + chk('public.photos', '📸 Mur de photos (les photos passent par l’onglet Demandes)') +
+      chk('public.showMenu', '🍔 Afficher la buvette sur la page spectateurs') + chk('public.showStats', '📈 Afficher statistiques et palmarès') +
+      txt('public.diplomaText', 'Texte des diplômes', { max: 120 }) + txt('public.signature', 'Signature des diplômes', { max: 80, ph: 'Le comité d’organisation' }));
+    h += sec('menu', '🍔 Menu & buvette',
+      txt('menu.hours', 'Horaires', { ph: 'Ouvert 10h – 18h', max: 80 }) + txt('menu.note', 'Note (plat du jour, promo…)', { max: 120 }) +
+      area('menu.items', 'Articles (un par ligne : « Nom | prix »)', { lines: 1, rows: 6, ph: 'Sandwich | 4 €\nBoisson | 1,50 €' }));
     h += sec('pub', '📱 Infos publiques',
       area('public.info', 'Informations pour les spectateurs', { rows: 5, ph: 'Adresse, buvette, parking, règlement, programme de la journée…' }) +
       chk('public.showScorers', 'Afficher les buteurs') + chk('public.showBracket', 'Afficher le tableau final') + chk('public.showSchedule', 'Afficher le planning complet') + chk('public.allowFollow', 'Autoriser « suivre mon équipe » (alertes)'));
     return `<h2 class="sec">⚙️ Paramètres <small class="mut">enregistrés automatiquement, appliqués en direct</small></h2>${h}`;
   }
+
+
+  /* ============ Extras du direct : tirs au but, attente/forfait, commentaires, tirage ============ */
+  const matchOpt = (list) => list.map((m) => `<option value="${m.id}">${esc(TP.fmtT(m.t))} · ${esc(TP.sideName(S, m, 'a'))} – ${esc(TP.sideName(S, m, 'b'))}</option>`).join('');
+  function shootBox() {
+    const so = S.shootout;
+    if (so) {
+      const m = getM(so.mid); if (!m) return '';
+      const col = (side) => { const k = so[side]; return `<div class="card" style="flex:1;min-width:14em"><h3>${UI.sideTm(S, m, side)} <b style="font-size:1.6rem">${k.filter(Boolean).length}</b></h3><div style="font-size:1.6rem;min-height:2em">${k.map((v) => (v ? '✅' : '❌')).join(' ')}</div><div class="row"><button class="btn ok" data-a="kick" data-side="${side}" data-v="1">✔ Marqué</button><button class="btn bad" data-a="kick" data-side="${side}" data-v="0">✘ Raté</button><button class="btn sm ghost" data-a="unkick" data-side="${side}">↶</button></div></div>`; };
+      return `<h2 class="sec">🥅 Tirs au but <small class="mut">affichés sur l’écran projeté</small></h2><div class="row" style="align-items:stretch;flex-wrap:wrap">${col('a')}${col('b')}</div><div class="row" style="margin-top:.6em"><button class="btn pri" data-a="shootEnd">✔ Terminer et enregistrer le résultat</button><button class="btn ghost" data-a="shootClose">Fermer sans enregistrer</button></div>`;
+    }
+    const l = S.matches.filter((m) => !m.bye && m.a && m.b && m.status !== 'scheduled').sort(TP.sortByTime).reverse().slice(0, 8);
+    return l.length ? `<div class="row nw"><select id="soM">${matchOpt(l)}</select><button class="btn" data-a="shootStart">🥅 Lancer une séance de tirs au but</button></div>` : '';
+  }
+  A.shootStart = () => { const id = $('#soM').value; mutate((s) => { s.shootout = { mid: id, a: [], b: [], ts: now() }; }, { noHist: true }); };
+  A.kick = (d) => mutate((s) => { if (s.shootout) s.shootout[d.side].push(d.v === '1'); }, { noHist: true });
+  A.unkick = (d) => mutate((s) => { if (s.shootout) s.shootout[d.side].pop(); }, { noHist: true });
+  A.shootClose = () => mutate((s) => { s.shootout = null; });
+  A.shootEnd = () => mutate((s) => {
+    const so = s.shootout, m = TP.match(s, so.mid), pa = so.a.filter(Boolean).length, pb = so.b.filter(Boolean).length;
+    if (m) { m.pa = pa; m.pb = pb; if (m.tie) { const t = TP.tie(s, m.tie); if (t && pa !== pb) { /* le départage est lu par refreshKO via pa/pb */ } } }
+    s.event = { id: TP.uid('e'), type: 'flash', ts: now(), title: `Tirs au but : ${TP.sideName(s, m, 'a')} ${pa} – ${pb} ${TP.sideName(s, m, 'b')}`, sub: '' };
+    s.shootout = null;
+  });
+
+  function waitBox() {
+    const ws = Object.entries(S.waits || {});
+    const up = TP.upcoming(S, 12);
+    const rows = ws.map(([mid, w]) => { const m = getM(mid); if (!m) return ''; return `<div class="card inb"><div>⏳ <b>${esc(TP.sideName(S, m, w.side))}</b> attendu(e) — ${esc(TP.sideName(S, m, 'a'))} – ${esc(TP.sideName(S, m, 'b'))}<br><b class="t" data-until="${w.until}" style="font-size:1.6rem">--:--</b></div><div class="row"><button class="btn bad" data-a="waitForfeit" data-id="${mid}">Forfait maintenant</button><button class="btn ok" data-a="waitCancel" data-id="${mid}">L’équipe est arrivée</button></div></div>`; }).join('');
+    return `${rows}${up.length ? `<div class="row nw"><select id="wM">${matchOpt(up)}</select><select id="wS" style="width:9em"><option value="a">Équipe 1</option><option value="b">Équipe 2</option></select><input type="number" id="wMin" value="5" min="1" max="60" style="width:5em" title="minutes"><button class="btn" data-a="waitStart">⏳ Attendre une équipe</button></div>` : ''}`;
+  }
+  A.waitStart = () => {
+    const mid = $('#wM').value, side = $('#wS').value, min = Math.max(1, +$('#wMin').value || 5);
+    mutate((s) => {
+      const m = TP.match(s, mid); s.waits = s.waits || {};
+      s.waits[mid] = { side, until: now() + min * 60000 };
+      s.announcements.unshift({ id: TP.uid('a'), text: `⏳ ${TP.sideName(s, m, side)} est attendu(e) pour ${TP.sideName(s, m, 'a')} – ${TP.sideName(s, m, 'b')} : forfait dans ${min} min`, level: 'important', ttl: min * 60, ts: now() });
+    });
+  };
+  A.waitCancel = (d) => mutate((s) => { delete s.waits[d.id]; });
+  function doForfeit(id) {
+    mutate((s) => {
+      const w = (s.waits || {})[id], m = TP.match(s, id); if (!w || !m) return;
+      TP.declareForfeit(s, id, w.side, now()); delete s.waits[id];
+      s.announcements.unshift({ id: TP.uid('a'), text: `Forfait de ${TP.sideName(s, m, w.side)} (${TP.sideName(s, m, 'a')} – ${TP.sideName(s, m, 'b')})`, level: 'important', ttl: 300, ts: now() });
+    });
+  }
+  A.waitForfeit = (d) => { if (confirm('Déclarer le forfait de cette équipe ?')) doForfeit(d.id); };
+  function checkWaits() {
+    if (!S || !S.waits) return;
+    Object.entries(S.waits).forEach(([id, w]) => { const m = getM(id); if (!m || m.status !== 'scheduled') return mutate((s) => { delete s.waits[id]; }, { noHist: true }); if (now() >= w.until) doForfeit(id); });
+    document.querySelectorAll('[data-until]').forEach((e) => { const r = Math.max(0, Math.round((+e.dataset.until - now()) / 1000)); e.textContent = TP.fmtClock(r * 1000); });
+  }
+
+  function feedBox() {
+    return `<div class="row nw"><input type="text" id="feedT" placeholder="Commentaire : « Belle parade du gardien ! »" maxlength="120"><button class="btn" data-a="feedAdd">💬 Publier</button></div>${(S.feed || []).slice(0, 5).map((f) => `<div class="ann info" style="margin-top:.4em"><span class="grow">${esc(f.text)}</span><button class="btn sm ghost" data-a="feedDel" data-id="${f.id}">✕</button></div>`).join('')}`;
+  }
+  A.feedAdd = () => { const v = $('#feedT').value.trim(); if (!v) return; mutate((s) => { s.feed = s.feed || []; s.feed.unshift({ id: TP.uid('f'), ts: now(), text: v.slice(0, 120) }); s.feed = s.feed.slice(0, 50); }, { noHist: true }); const i = $('#feedT'); if (i) i.focus(); };
+  A.feedDel = (d) => mutate((s) => { s.feed = s.feed.filter((f) => f.id !== d.id); }, { noHist: true });
+
+  function raffleBox() {
+    return `<div class="row nw"><select id="rfP"><option value="preds">Parmi les pronostiqueurs</option><option value="teams">Parmi les équipes</option><option value="list">Parmi une liste (ci-dessous)</option></select><button class="btn" data-a="raffle">🎲 Tirer au sort</button></div><textarea id="rfL" rows="2" placeholder="Pour « liste » : un nom par ligne" style="margin-top:.4em"></textarea>`;
+  }
+  A.raffle = async () => {
+    const mode = $('#rfP').value; let names = [];
+    if (mode === 'teams') names = S.teams.map((t) => t.name);
+    else if (mode === 'list') names = $('#rfL').value.split('\n').map((x) => x.trim()).filter(Boolean);
+    else { try { const r = await fetch(`/api/t/${ID}/pool`, { headers: { 'X-Token': token } }); names = (await r.json()).names || []; } catch (e) { /* */ } }
+    if (names.length < 1) return UI.toast('Personne à tirer au sort', 'warn');
+    const winner = names[Math.floor(Math.random() * names.length)];
+    mutate((s) => { s.event = { id: TP.uid('e'), type: 'raffle', ts: now(), names: TP.shuffle(names.slice()).slice(0, 40), winner }; }, { noHist: true });
+    UI.toast('🎉 Gagnant : ' + winner, 'ok', 8000);
+  };
+  function extrasBox() {
+    const sec2 = (t, b) => `<h2 class="sec">${t}</h2><div class="card">${b}</div>`;
+    const so = shootBox();
+    return (S.shootout ? so : (so ? `<h2 class="sec">🥅 Tirs au but</h2><div class="card">${so}</div>` : '')) + sec2('⏳ Équipe absente / forfait', waitBox()) + sec2('💬 Commentaire en direct', feedBox()) + sec2('🎲 Tirage au sort', raffleBox());
+  }
+
+  /* ---- retards & échanges (onglet Matchs) ---- */
+  function delayBox() {
+    const sch = S.matches.filter((m) => !m.bye && m.status === 'scheduled' && m.a && m.b).sort(TP.sortByTime).slice(0, 30);
+    return `<div class="card" style="margin-bottom:1em"><h3>⏱ Retard & échange</h3><div class="row" style="flex-wrap:wrap"><span class="mut">Décaler tout le planning à venir :</span>${[-5, 5, 10, 15, 30].map((d) => `<button class="btn sm" data-a="shift" data-d="${d}">${d > 0 ? '+' : ''}${d} min</button>`).join('')}<button class="btn sm" data-a="shiftAsk">Autre…</button></div>
+      ${sch.length > 1 ? `<div class="row nw" style="margin-top:.6em"><select id="swA">${matchOpt(sch)}</select><span>⇄</span><select id="swB">${matchOpt(sch.slice(1).concat(sch[0]))}</select><button class="btn sm" data-a="swap">Échanger</button></div>` : ''}</div>`;
+  }
+  const notify = (s, text, ttl) => { s.announcements.unshift({ id: TP.uid('a'), text, level: 'important', ttl: ttl || 900, ts: now() }); s.announcements = s.announcements.slice(0, 20); };
+  A.shift = (d) => { const dd = +d.d; mutate((s) => { const n = TP.shiftSchedule(s, dd, 0); if (n) notify(s, `⏱ Planning ${dd > 0 ? 'décalé de ' + dd : 'avancé de ' + -dd} min`); }); };
+  A.shiftAsk = async () => { const v = await ask('Décaler le planning', 'Minutes (négatif pour avancer)', '10'); if (v == null || isNaN(parseInt(v, 10))) return; A.shift({ d: parseInt(v, 10) }); };
+  A.swap = () => { const a = $('#swA').value, b = $('#swB').value; if (a === b) return UI.toast('Choisissez deux matchs différents', 'warn'); mutate((s) => { if (TP.swapMatches(s, a, b)) notify(s, '🔄 Deux matchs ont été échangés : consultez le planning'); }); };
 
   /* ============ Onglet : Matchs ============ */
   function matchField(el) {
@@ -468,6 +619,7 @@
     if (mf.q) { const q = mf.q.toLowerCase(); list = list.filter((m) => (TP.sideName(S, m, 'a') + ' ' + TP.sideName(S, m, 'b')).toLowerCase().includes(q)); }
     list.sort(TP.sortByTime);
     const conf = TP.conflicts(S);
+    const dBox = started() ? delayBox() : '';
     const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
     const rows = list.map((m) => `<div class="mrow ${m.status}"><input type="time" data-mf="t" data-id="${m.id}" value="${m.t != null ? TP.fmtT(m.t) : ''}"><select data-mf="field" data-id="${m.id}"><option value="">–</option>${x.fields.map((f, i) => `<option value="${i}" ${m.field === i ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select>
       <div class="lab">${esc(TP.matchLabel(S, m))}</div><div class="a">${UI.sideTm(S, m, 'a')}</div>
@@ -475,7 +627,7 @@
       <div>${UI.sideTm(S, m, 'b')}</div>
       <select data-mf="status" data-id="${m.id}"><option value="scheduled" ${m.status === 'scheduled' ? 'selected' : ''}>À venir</option><option value="live" ${m.status === 'live' ? 'selected' : ''}>En cours</option><option value="done" ${m.status === 'done' ? 'selected' : ''}>Terminé</option></select>
       <button class="btn sm ghost ibtn" data-a="editMatch" data-id="${m.id}" title="Détails">✎</button></div>`).join('');
-    return `<h2 class="sec">📅 Matchs <small class="mut">${list.length} affiché(s)</small></h2>
+    return dBox + `<h2 class="sec">📅 Matchs <small class="mut">${list.length} affiché(s)</small></h2>
     <div class="filters"><select data-mfilter="stage"><option value="all">Toutes les phases</option><option value="group" ${mf.stage === 'group' ? 'selected' : ''}>Poules</option><option value="ko" ${mf.stage === 'ko' ? 'selected' : ''}>Phase finale</option><option value="swiss" ${mf.stage === 'swiss' ? 'selected' : ''}>Suisse</option></select>
       ${S.groups.length > 1 ? `<select data-mfilter="group"><option value="all">Toutes les poules</option>${S.groups.map((g, i) => `<option value="${i}" ${mf.group === String(i) ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>` : ''}
       <select data-mfilter="status"><option value="all">Tous les statuts</option><option value="scheduled" ${mf.status === 'scheduled' ? 'selected' : ''}>À venir</option><option value="live" ${mf.status === 'live' ? 'selected' : ''}>En cours</option><option value="done" ${mf.status === 'done' ? 'selected' : ''}>Terminés</option></select>
@@ -517,7 +669,8 @@
       const rows = TP.computeRows(S.teams.map((t) => t.id), S.matches, S.settings, { live: true });
       fp = `<div class="card"><h3>Fair-play</h3><table class="st"><tbody>${Object.values(rows).filter((r) => r.fp > 0).sort((a, b) => b.fp - a.fp).map((r) => `<tr><td class="tn">${UI.tm(S, r.id)}</td><td class="pts">${r.fp}</td></tr>`).join('')}</tbody></table></div>`;
     }
-    return `<h2 class="sec">📊 Classements</h2>${fr ? `<div class="card"><h3>🏆 Classement final</h3>${fr}</div>` : ''}<div class="grid g2">${UI.allStandings(S)}</div>${S.settings.trackScorers ? `<div class="card"><h3>Meilleurs marqueurs</h3>${UI.scorers(S, 10)}</div>` : ''}${fp}`;
+    const statsBlock = `<h2 class="sec">📈 Statistiques</h2>${UI.statsHtml(S)}`;
+    return `<h2 class="sec">📊 Classements</h2>${fr ? `<div class="card"><h3>🏆 Classement final</h3>${fr}</div>` : ''}<div class="grid g2">${UI.allStandings(S)}</div>${S.settings.trackScorers ? `<div class="card"><h3>Meilleurs marqueurs</h3>${UI.scorers(S, 10)}</div>` : ''}${fp}` + statsBlock;
   }
 
   /* ============ Onglet : Phase finale ============ */
@@ -563,6 +716,8 @@
         ${chk('display.goalOverlay', 'Animation plein écran à chaque but / fin de match')}
         ${num('display.overlaySec', 'Durée de l’animation (secondes)', { min: 2, max: 20 })}
         ${area('display.message', 'Message plein écran (écran « Message »)', { rows: 3, ph: 'Bienvenue ! Pause déjeuner jusqu’à 13h30…' })}
+        ${num('display.sponsorSec', 'Durée d’affichage de chaque partenaire (secondes)', { min: 2, max: 60 })}
+        ${sponsorStats()}
         ${area('display.sponsors', 'Partenaires (un par ligne : texte ou adresse d’image https://…)', { lines: 1, rows: 3 })}
         <div class="row"><button class="btn" data-a="fx">🎉 Lancer des confettis</button><button class="btn" data-a="flash">⚡ Message éclair</button></div>
       </div>
@@ -596,7 +751,13 @@
         <h3>🎛️ Lien de contrôle <small class="mut">(secret)</small></h3><p class="mut">Pour piloter depuis un second appareil (tablette d’arbitre, téléphone). Quiconque a ce lien peut tout modifier.</p><div class="row"><button class="btn" data-a="copy" data-v="${esc(c)}">Copier le lien de contrôle</button></div>
         <hr style="border:0;border-top:1px solid var(--line);margin:1em 0">
         <h3>🖨️ Rapport imprimable</h3><div class="row"><a class="btn" href="/r/${ID}" target="_blank">Planning, résultats & classements ↗</a></div></div>
-    </div>`;
+    </div>` + shareExtra();
+  }
+  let spData = null;
+  function sponsorStats() {
+    if (!spData) { fetch(`/api/t/${ID}/sponsors`, { headers: { 'X-Token': token } }).then((r) => r.json()).then((j) => { spData = j; if (tab === 'display') render(true); }).catch(() => { spData = {}; }); return ''; }
+    const l = Object.entries(spData).sort((a, b) => b[1].sec - a[1].sec);
+    return l.length ? `<div class="fld"><label class="f">Passages des partenaires à l’écran</label><table class="st"><thead><tr><th class="tn">Partenaire</th><th>Passages</th><th>Durée</th></tr></thead><tbody>${l.map(([n, v]) => `<tr><td class="tn">${esc(n.slice(0, 40))}</td><td>${v.shows}</td><td>${Math.round(v.sec / 60 * 10) / 10} min</td></tr>`).join('')}</tbody></table><a class="btn sm" href="/api/t/${ID}/sponsors.csv?k=${token}">⬇ Export CSV</a></div>` : '';
   }
   A.setBase = (d) => mutate((s) => { s.meta.publicUrl = d.v; });
   A.poster = () => {
@@ -609,6 +770,75 @@
     document.body.classList.add('printing');
     setTimeout(() => { window.print(); document.body.classList.remove('printing'); p.remove(); }, 400);
   };
+
+
+  /* ============ Onglet : Demandes (inscriptions, scores, photos) ============ */
+  async function loadInbox() {
+    try {
+      const r = await fetch(`/api/t/${ID}/inbox`, { headers: { 'X-Token': token }, cache: 'no-store' });
+      if (!r.ok) return;
+      const j = await r.json();
+      const n = j.items.length, newer = n > inboxN;
+      inboxItems = j.items; inboxN = n; updateHeader();
+      if (newer) UI.toast('📥 Nouvelle demande reçue', 'ok');
+      if (tab === 'inbox') render(true);
+    } catch (e) { /* */ }
+  }
+  function tabInbox() {
+    const l = inboxItems;
+    const reg = (it) => `<div class="card inb"><div><b>📝 ${esc(it.name)}</b><br><small class="mut">${esc(it.captain || '—')}${it.contact ? ' · ' + esc(it.contact) : ''}${it.players ? ' · ' + TP.parsePlayers(it.players).length + ' joueur(s)' : ''}</small></div><div class="row"><button class="btn ok" data-a="inb" data-id="${it.id}" data-act="accept">✔ Accepter</button><button class="btn bad" data-a="inb" data-id="${it.id}" data-act="reject">✕ Refuser</button></div></div>`;
+    const sc = (it) => {
+      const m = TP.match(S, it.match); if (!m) return '';
+      const a = it.a ? `${it.a.sa}–${it.a.sb}` : '…', b = it.b ? `${it.b.sa}–${it.b.sb}` : '…';
+      const val = it.a || it.b;
+      return `<div class="card inb"><div><b>⚽ ${esc(TP.sideName(S, m, 'a'))} – ${esc(TP.sideName(S, m, 'b'))}</b><br><small class="mut">${esc(TP.sideName(S, m, 'a'))} dit : <b>${a}</b> · ${esc(TP.sideName(S, m, 'b'))} dit : <b>${b}</b> · ${it.status === 'conflict' ? '<span style="color:var(--bad)">⚠ désaccord</span>' : it.status === 'agree' ? '<span style="color:var(--ok)">✔ concordants</span>' : 'un seul score'}</small></div><div class="row">${[it.a, it.b].filter(Boolean).filter((v, i, ar) => ar.findIndex((w) => w.sa === v.sa && w.sb === v.sb) === i).map((v) => `<button class="btn ok" data-a="inb" data-id="${it.id}" data-act="apply" data-sa="${v.sa}" data-sb="${v.sb}">Valider ${v.sa}–${v.sb}</button>`).join('')}<button class="btn ghost" data-a="inb" data-id="${it.id}" data-act="dismiss">Ignorer</button></div></div>`;
+    };
+    const ph = (it) => `<div class="card inb"><img src="/api/t/${ID}/photo/${it.pid}?k=${token}" style="max-height:140px;border-radius:8px" alt=""><div><b>📸 ${esc(it.name)}</b><br><small class="mut">${esc(it.caption || '')}</small></div><div class="row"><button class="btn ok" data-a="inb" data-id="${it.id}" data-act="approve">Afficher</button><button class="btn bad" data-a="inb" data-id="${it.id}" data-act="reject">Supprimer</button></div></div>`;
+    const part = (t, f) => { const x = l.filter((i) => i.type === t); return x.length ? x.map(f).join('') : ''; };
+    return `<h2 class="sec">📥 Demandes <small class="mut">${l.length} en attente</small></h2>
+      ${l.length ? '' : '<div class="empty"><b>📭</b>Rien à valider pour le moment. Les inscriptions, les scores saisis par les capitaines et les photos des spectateurs arrivent ici.</div>'}
+      ${part('reg', reg)}${part('score', sc)}${part('photo', ph)}
+      ${(S.wall || []).length ? `<h2 class="sec">🖼 Mur de photos <small class="mut">${S.wall.length} affichée(s)</small></h2><div class="row" style="flex-wrap:wrap">${S.wall.map((w) => `<div class="card" style="padding:.4em;text-align:center"><img src="/api/t/${ID}/photo/${w.id}" style="height:90px;border-radius:6px" alt=""><br><button class="btn sm bad" data-a="unwall" data-id="${w.id}">Retirer</button></div>`).join('')}</div>` : ''}`;
+  }
+  A.inb = async (d) => {
+    const body = { action: d.act, sa: d.sa, sb: d.sb };
+    const r = await fetch(`/api/t/${ID}/inbox/${d.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Token': token }, body: JSON.stringify(body) });
+    const j = await r.json();
+    if (!r.ok) return UI.toast(j.error || 'Erreur', 'bad');
+    inboxItems = j.items; inboxN = j.items.length;
+    if (d.act === 'accept') UI.toast('Équipe ajoutée', 'ok');
+    render();
+  };
+  A.unwall = (d) => { mutate((s) => { s.wall = (s.wall || []).filter((w) => w.id !== d.id); }); fetch(`/api/t/${ID}/inbox/photo_${d.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Token': token }, body: JSON.stringify({ action: 'reject' }) }).catch(() => {}); };
+
+  /* ============ Partage : arbitres, animateurs, capitaines ============ */
+  async function loadKeys() {
+    try { const r = await fetch(`/api/t/${ID}/keys`, { headers: { 'X-Token': token }, cache: 'no-store' }); if (r.ok) { keysData = await r.json(); if (tab === 'share') render(true); } } catch (e) { /* */ }
+  }
+  A.addKey = async (d) => {
+    const label = await ask(d.role === 'admin' ? 'Nouvel animateur' : 'Nouvel arbitre', 'Nom (ex : Arbitre terrain 1)', '');
+    if (label === null) return;
+    const field = d.role === 'ref' ? (S.settings.fields.length > 1 ? await ask('Terrain de l’arbitre', 'Numéro du terrain (1 à ' + S.settings.fields.length + ') — vide = tous', '') : '') : '';
+    if (field === null) return;
+    const f = field === '' || isNaN(parseInt(field, 10)) ? null : Math.max(0, parseInt(field, 10) - 1);
+    const r = await fetch(`/api/t/${ID}/keys`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Token': token }, body: JSON.stringify({ role: d.role, label, field: f }) });
+    if (!r.ok) return UI.toast('Erreur', 'bad'); await loadKeys();
+  };
+  A.delKey = async (d) => { if (!confirm('Retirer cet accès ?')) return; await fetch(`/api/t/${ID}/keys/${d.k}`, { method: 'DELETE', headers: { 'X-Token': token } }); await loadKeys(); };
+  A.showQR = (d) => { const m = modal(`<h3>${esc(d.t || 'QR code')}</h3><div class="qrbox" id="qrM" style="margin:1em auto"></div><p style="word-break:break-all;text-align:center"><small>${esc(d.v)}</small></p><div class="acts"><button class="btn" data-a="copy" data-v="${esc(d.v)}">Copier le lien</button><button class="btn pri" id="mq">Fermer</button></div>`); UI.qr(m.querySelector('#qrM'), d.v, 260); m.querySelector('#mq').onclick = closeModal; };
+  function shareExtra() {
+    const base = UI.baseUrl(S), L = (p) => `${base}${p}/${ID}`;
+    const keyRow = (k) => { const u = `${base}/${k.role === 'admin' ? 'c' : 'a'}/${ID}${k.role === 'admin' ? '#k=' + k.key : '?k=' + k.key}`; return `<div class="row" style="justify-content:space-between;padding:.35em 0;border-top:1px solid var(--line)"><span>${k.role === 'admin' ? '🎛️' : '🎽'} <b>${esc(k.label)}</b>${k.field != null ? ' · ' + esc(TP.fieldName(S, k.field)) : ''}</span><span class="row"><button class="btn sm" data-a="copy" data-v="${esc(u)}">Lien</button><button class="btn sm" data-a="showQR" data-v="${esc(u)}" data-t="${esc(k.label)}">QR</button><button class="btn sm bad" data-a="delKey" data-k="${k.key}">✕</button></span></div>`; };
+    const caps = keysData ? S.teams.map((t) => { const u = `${base}/k/${ID}?team=${t.id}&k=${keysData.captains[t.id]}`; return `<div class="row" style="justify-content:space-between;padding:.3em 0;border-top:1px solid var(--line)"><span>${UI.tm(S, t.id)}</span><span class="row"><button class="btn sm" data-a="copy" data-v="${esc(u)}">Lien</button><button class="btn sm" data-a="showQR" data-v="${esc(u)}" data-t="${esc(t.name)}">QR</button></span></div>`; }).join('') : '<small class="mut">Chargement…</small>';
+    const fields = S.settings.fields.map((f, i) => `<div class="row" style="justify-content:space-between;padding:.3em 0;border-top:1px solid var(--line)"><span>📟 ${esc(f)}</span><span class="row"><a class="btn sm" href="/f/${ID}?t=${i + 1}" target="_blank">Ouvrir ↗</a><button class="btn sm" data-a="copy" data-v="${esc(L('/f') + '?t=' + (i + 1))}">Lien</button></span></div>`).join('');
+    return `<div class="grid g2" style="margin-top:1em">
+      <div class="card"><h3>🎽 Arbitres & co‑animateurs</h3><p class="mut">Un arbitre n’entre que les buts, cartons et le chrono (de son terrain). Un co‑animateur a accès à tout, sauf à ces clés et à la suppression.</p>${keysData ? (keysData.keys.map(keyRow).join('') || '<small class="mut">Aucun accès créé.</small>') : '<small class="mut">Chargement…</small>'}<div class="row" style="margin-top:.7em"><button class="btn" data-a="addKey" data-role="ref">+ Arbitre</button><button class="btn" data-a="addKey" data-role="admin">+ Co‑animateur</button></div></div>
+      <div class="card"><h3>📝 Inscriptions en ligne</h3><p class="mut">${S.settings.regOpen ? '✅ Ouvertes' : '🔒 Fermées (activez-les dans Paramètres → Inscriptions)'}</p><p style="word-break:break-all"><b>${esc(L('/i'))}</b></p><div class="row"><button class="btn" data-a="copy" data-v="${esc(L('/i'))}">Copier</button><button class="btn" data-a="showQR" data-v="${esc(L('/i'))}" data-t="Inscriptions">QR code</button></div></div>
+      <div class="card"><h3>👥 Capitaines <small class="mut">saisie du score</small></h3>${S.teams.length ? caps : '<small class="mut">Aucune équipe.</small>'}</div>
+      <div class="card"><h3>📟 Tableaux d’affichage des terrains</h3><p class="mut">Un écran par terrain : score et chrono du match en cours.</p>${fields}
+        <hr style="border:0;border-top:1px solid var(--line);margin:1em 0"><h3>🖨️ Diplômes & affiches</h3><div class="row" style="flex-wrap:wrap"><a class="btn" href="/p/${ID}?m=diplomas" target="_blank">Diplômes</a><a class="btn" href="/p/${ID}?m=podium" target="_blank">Affiche podium</a><a class="btn" href="/p/${ID}?m=qr" target="_blank">Affiche QR</a><a class="btn" href="/p/${ID}?m=sheets" target="_blank">📋 Feuilles de match</a><a class="btn" href="/p/${ID}?m=history" target="_blank">📜 Palmarès (PDF / image)</a></div></div></div>`;
+  }
+  function mountShareQR() { /* QR de la carte spectateurs déjà géré dans render() */ }
 
   /* ============ Onglet : Données ============ */
   function csvOut() {
@@ -627,6 +857,9 @@
       <div class="card"><h3>Importer / dupliquer</h3><div class="col">
         <label class="btn" style="cursor:pointer">⬆ Restaurer une sauvegarde JSON<input type="file" id="imp" accept=".json,application/json" hidden></label>
         <button class="btn" data-a="duplicate">⧉ Dupliquer (mêmes équipes et réglages, nouveau tournoi)</button></div></div>
+      <div class="card"><h3>📜 Éditions & palmarès</h3><div class="col"><small class="mut">Édition en cours : n° ${S.meta.edition || 1}${(S.history || []).length ? ' · ' + S.history.length + ' édition(s) au palmarès' : ''}</small>
+        <button class="btn" data-a="archive" ${started() ? '' : 'disabled'}>📜 Enregistrer cette édition au palmarès</button>
+        <button class="btn warn" data-a="newEdition" ${started() ? '' : 'disabled'}>➕ Nouvelle édition (garde équipes, réglages et palmarès)</button></div></div>
       <div class="card"><h3>Réinitialiser</h3><div class="col">
         <button class="btn warn" data-a="resetKeep" ${started() ? '' : 'disabled'}>↺ Repartir de zéro en gardant les équipes</button>
         <button class="btn bad" data-a="resetAll">🗑 Tout effacer (équipes comprises)</button></div></div>
@@ -650,6 +883,8 @@
     };
     r.readAsText(f);
   }
+  A.archive = () => { mutate((s) => { TP.archiveEdition(s); }); UI.toast('Édition ajoutée au palmarès', 'ok'); };
+  A.newEdition = () => { if (!confirm('Archiver cette édition au palmarès puis repartir de zéro (équipes et réglages conservés) ?')) return; mutate((s) => { TP.archiveEdition(s); TP.resetTournament(s, true); s.meta.edition = (s.meta.edition || 1) + 1; s.settings.date = ''; s.wall = []; }); fetch('/api/t/' + ID + '/social', { method: 'DELETE', headers: { 'X-Token': token } }).catch(() => {}); };
   A.resetKeep = () => { if (confirm('Effacer tous les matchs, scores et la phase finale, en gardant les équipes et les réglages ?')) mutate((s) => TP.resetTournament(s, true)); };
   A.resetAll = () => { if (confirm('Tout effacer, équipes comprises ?')) mutate((s) => TP.resetTournament(s, false)); };
   A.delServer = async () => {
@@ -676,7 +911,7 @@
   }
 
   /* ============ Rendu principal ============ */
-  const TABS = { live: tabLive, teams: tabTeams, settings: tabSettings, matches: tabMatches, tables: tabTables, bracket: tabBracket, display: tabDisplay, share: tabShare, data: tabData };
+  const TABS = { live: tabLive, teams: tabTeams, inbox: tabInbox, settings: tabSettings, matches: tabMatches, tables: tabTables, bracket: tabBracket, display: tabDisplay, share: tabShare, data: tabData };
   function render(remote) {
     if (!S) return;
     updateHeader();
@@ -688,6 +923,7 @@
     window.scrollTo(0, y);
     if (tab === 'share') { const e = $('#qrW'); if (e) UI.qr(e, `${UI.baseUrl(S)}/w/${ID}`, 240); }
     if (tab === 'display') mountPreview();
+    if (tab === 'share') { mountShareQR(); if (!keysData) loadKeys(); }
   }
 
   /* ============ Démarrage ============ */
@@ -697,13 +933,16 @@
       onState: (st, kind, meta) => {
         if (kind === 'patch' && meta.by === CID) return;
         if (kind === 'full' && S && dirty) return;
-        S = TP.clone(st); persistLocal(); render(kind === 'patch');
+        if (kind === 'patch' && S && dirty && meta.patch) TP.patch(S, meta.patch); else S = TP.clone(st);
+        persistLocal(); render(kind === 'patch');
       },
+      onInbox: (d) => { loadInbox(); },
       onPresence: (p) => { pres = p; updateHeader(); if (tab === 'share' || (tab === 'live' && !started())) render(true); },
       onStatus: (s) => { if (s === 'on' && !dirty && conn !== 'saving') setConn('ok'); else if (s === 'off') setConn('off'); },
       onGone: () => fatal('Ce tournoi a été supprimé', 'Il n’existe plus sur le serveur.'),
     });
-    tickTimer = setInterval(() => { if (S) UI.tick(document, S, now()); }, 500);
+    loadInbox();
+    tickTimer = setInterval(() => { if (S) { UI.tick(document, S, now()); checkWaits(); } }, 500);
     setInterval(() => { if (S && UI.activeAnnouncements && tab === 'live' && S.announcements.some((a) => a.ttl)) render(true); }, 15000);
   }
 
@@ -713,7 +952,15 @@
     if (h.get('k')) { localStorage.setItem('tp_token_' + ID, h.get('k')); history.replaceState(null, '', location.pathname); }
     if (!token) return fatal('Lien de contrôle incomplet', 'Ouvrez le lien complet (avec la clé) obtenu à la création du tournoi, ou depuis « Mes tournois » sur la page d’accueil.');
     let r;
-    try { r = await fetch('/api/t/' + ID, { cache: 'no-store' }); } catch (e) { return fatal('Serveur injoignable', 'Vérifiez votre connexion puis rechargez la page.'); }
+    try { r = await fetch('/api/t/' + ID, { cache: 'no-store' }); } catch (e) { r = { status: 0 }; }
+    if (r.status === 0) {
+      let local = null; try { local = JSON.parse(localStorage.getItem('tp_state_' + ID) || 'null'); } catch (e2) { /* */ }
+      if (!local) return fatal('Serveur injoignable', 'Vérifiez votre connexion puis rechargez la page.');
+      S = TP.hydrate(local); dirty = true; conn = 'off';
+      UI.toast('Hors ligne : travail sur la copie de cet appareil, synchronisation automatique au retour du réseau', 'warn', 7000);
+      remember(ID, token, S.meta.name); $('#boot').remove(); $('#top').hidden = false; $('#main').hidden = false;
+      buildHeader(); render(); startNet(); flush(); return;
+    }
     if (r.status === 404) {
       let local = null; try { local = JSON.parse(localStorage.getItem('tp_state_' + ID) || 'null'); } catch (e) { /* */ }
       if (!local) return fatal('Tournoi introuvable', 'Le code est peut-être erroné, ou le serveur a été réinitialisé.');
@@ -726,5 +973,8 @@
     $('#boot').remove(); $('#top').hidden = false; $('#main').hidden = false;
     buildHeader(); persistLocal(); render(); startNet();
   }
+  window.addEventListener('online', () => { if (dirty) flush(); if (net && net.refetch && !dirty) net.refetch(); });
+  window.addEventListener('beforeunload', (e) => { if (dirty && conn === 'off') { e.preventDefault(); e.returnValue = ''; } });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   boot();
 })();

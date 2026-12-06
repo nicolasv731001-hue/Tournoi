@@ -43,3 +43,41 @@ Téléphones sur le même Wi‑Fi : onglet **Partage** → bouton « Utiliser ht
 - Les données sont des fichiers sur le disque du serveur : le disque gratuit de Render est éphémère. L'écran de contrôle garde une copie locale et **recrée le tournoi** si le serveur a été remis à zéro (rouvrez le lien de contrôle).
 - Le plan gratuit de Render s'endort après inactivité : ouvrez l'appli quelques minutes avant l'événement.
 - Le QR code et les polices utilisent des CDN (Internet requis, sinon le lien s'affiche en texte).
+
+## Nouveautés (v2)
+
+| Fonction | Où la trouver |
+|---|---|
+| Arbitre (buts, cartons, chrono d'un terrain) | Partage → « + Arbitre » → lien `/a/CODE?k=…` |
+| Co-animateurs (tous droits sauf clés/suppression) | Partage → « + Co-animateur » |
+| Inscriptions en ligne | Paramètres → Inscriptions ; lien `/i/CODE` ; validation dans l'onglet Demandes |
+| Score saisi par les capitaines | Paramètres → Inscriptions ; liens personnels dans Partage → Capitaines |
+| Double élimination | Paramètres → Phase finale → Type de tableau |
+| Joueurs, buteurs, suspensions | Équipes → Joueurs ; Paramètres → Joueurs & suspensions |
+| Pronostics, joueur du match, mur de photos | Paramètres → Public interactif |
+| Buvette | Paramètres → Menu & buvette |
+| Tableau d'affichage par terrain | Partage → Tableaux d'affichage (`/f/CODE?t=1`) |
+| Diplômes, affiche podium, affiche QR (PDF) | Partage → Diplômes & affiches (`/p/CODE`) → Imprimer / enregistrer en PDF |
+| Sons, jingles, compte à rebours | Paramètres → Sons & compte à rebours (cliquer une fois sur l'écran projeté pour autoriser le son) |
+| Appli installable | Page spectateurs → Infos → Installer |
+| Palmarès multi-éditions | Données → Éditions & palmarès |
+
+Limites : sur l'offre gratuite de Render le disque est effacé au redémarrage (clés arbitres, photos et pronostics sont perdus ; le tournoi lui-même est restauré depuis l'écran de contrôle). Les photos sont stockées en mémoire/fichier du serveur (80 max).
+
+## Nouveautés (v3)
+
+| Fonction | Où la trouver |
+|---|---|
+| Feuilles de match imprimables | Partage → Feuilles de match (`/p/CODE?m=sheets`) |
+| Retards, échange de deux matchs (+ annonce automatique) | Onglet Matchs, en haut |
+| Tirs au but en direct sur l'écran | Onglet Direct → Tirs au but |
+| Équipe absente → compte à rebours → forfait automatique | Onglet Direct → Équipe absente / forfait |
+| Mode hors ligne (reprise et synchronisation automatiques) | Automatique ; ouvrir une fois la page de contrôle avec du réseau |
+| Alertes téléphone (notification push) | Page spectateurs → Mon équipe → Activer les alertes |
+| Page « Mon équipe » | Page spectateurs → ⭐ Mon équipe |
+| Tirage au sort animé | Onglet Direct → Tirage au sort |
+| Commentaire en direct | Onglet Direct → Commentaire en direct |
+| Partenaires un par un + statistiques de passages (CSV) | Onglet Affichage |
+| Palmarès en PDF ou image PNG | Partage → Palmarès (`/p/CODE?m=history`) |
+
+Alertes push : les clés sont générées au premier démarrage (fichier `vapid.json` dans le dossier de données). Sur Render gratuit elles sont effacées au redémarrage : les spectateurs doivent alors réactiver les alertes. Sur iPhone, l'appli doit d'abord être installée sur l'écran d'accueil.

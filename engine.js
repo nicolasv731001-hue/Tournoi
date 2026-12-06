@@ -71,13 +71,15 @@
       // Poules
       nbGroups: 2, groupLegs: 1, groupMode: 'random', groupNames: 'letters', qualPerGroup: 2, wildcards: 0,
       // Phase finale
-      koEnabled: true, koSeeding: 'seeded', koLegs: 1, finalLegs: 1, placement: 'third', awayGoals: false, koPens: true,
+      koEnabled: true, koSeeding: 'seeded', koLegs: 1, finalLegs: 1, placement: 'third', awayGoals: false, koPens: true, koType: 'single', gfReset: true,
       // Suisse
       swissRounds: 4, swissFirst: 'random', swissBye: 'win',
       // Planning
       schedule: true, date: '', startTime: '09:00', fields: ['Terrain 1'], matchMin: 15, breakMin: 5, restGap: 1, koPauseMin: 15,
       // Match en direct
       periods: sp.periods, periodMin: sp.pmin, clockDown: false, clockContinuous: true, trackScorers: true, askScorer: false, cards: true, autoEndAt: sp.auto,
+      // Inscriptions, capitaines, joueurs, public
+      regOpen: false, regAuto: false, maxTeams: 0, regPlayers: false, reportMode: 'off', suspensions: false, suspYellows: 2, suspRed: 1, countdownSec: 0, predExact: 3, predOutcome: 1,
     };
   };
 
@@ -90,12 +92,13 @@
 
   TP.defaultDisplay = () => ({
     mode: 'auto', scene: 'live', pinMatch: null, sceneSec: 12, liveFirst: true,
-    scenes: { live: true, standings: true, next: true, results: true, bracket: true, scorers: true, qr: true, sponsors: false, message: false },
+    scenes: { live: true, standings: true, next: true, results: true, bracket: true, scorers: true, qr: true, sponsors: false, message: false, menu: false, wall: false, mvp: false, predictions: false, history: false },
+    sponsorSec: 6, sounds: { on: true, vol: 0.7, goal: 'horn', end: 'whistle', start: 'whistle', count: 'beep', goalUrl: '', endUrl: '', startUrl: '' },
     perPage: 8, showQR: true, theme: 'night', scale: 1, ticker: true, goalOverlay: true, overlaySec: 7, showClock: true,
     message: '', sponsors: [], standingsExtra: true,
   });
 
-  TP.defaultPublic = () => ({ info: '', showScorers: true, showBracket: true, showSchedule: true, allowFollow: true });
+  TP.defaultPublic = () => ({ info: '', showScorers: true, showBracket: true, showSchedule: true, allowFollow: true, predictions: false, mvp: false, photos: false, showMenu: true, showStats: true, diplomaText: 'Félicitations !', signature: '' });
 
   TP.newState = (o) => {
     o = o || {};
@@ -106,9 +109,10 @@
     if (S.format === 'ko') S.koEnabled = true;
     return {
       v: 1, id: o.id || null,
-      meta: { name: o.name || 'Mon tournoi', subtitle: '', sport, logo: TP.SPORTS[sport].icon, location: '', organizer: '', accent: '#3b82f6', publicUrl: '' },
+      meta: { name: o.name || 'Mon tournoi', subtitle: '', sport, logo: TP.SPORTS[sport].icon, location: '', organizer: '', accent: '#3b82f6', publicUrl: '', edition: 1 },
       settings: S, teams: [], groups: [], matches: [], ties: [], swiss: null, phase: 'setup',
       display: TP.defaultDisplay(), public: TP.defaultPublic(), announcements: [], event: null, created: Date.now(),
+      menu: { note: '', hours: '', items: [] }, history: [], wall: [], feed: [], waits: {}, shootout: null,
     };
   };
 
@@ -118,6 +122,12 @@
     st.settings = Object.assign(d.settings, st.settings || {});
     st.display = Object.assign(d.display, st.display || {});
     st.display.scenes = Object.assign(d.display.scenes, (st.display || {}).scenes || {});
+    st.display.sounds = Object.assign(d.display.sounds, (st.display || {}).sounds || {});
+    st.menu = Object.assign({ note: '', hours: '', items: [] }, st.menu || {});
+    ['history', 'wall', 'feed'].forEach((k) => { if (!Array.isArray(st[k])) st[k] = []; });
+    if (!st.waits || typeof st.waits !== 'object') st.waits = {};
+    if (st.shootout === undefined) st.shootout = null;
+    (st.teams || []).forEach((t) => { if (!Array.isArray(t.players)) t.players = []; });
     st.public = Object.assign(d.public, st.public || {});
     st.meta = Object.assign(d.meta, st.meta || {});
     ['teams', 'groups', 'matches', 'ties', 'announcements'].forEach((k) => { if (!Array.isArray(st[k])) st[k] = []; });
@@ -136,9 +146,33 @@
     if (!name) return null;
     if (state.teams.some((t) => t.name.toLowerCase() === name.toLowerCase())) return null;
     const i = state.teams.length;
-    const t = { id: uid('t'), name, short: name.replace(/^(les?|la|l'|fc|as|us)\s+/i, '').slice(0, 3).toUpperCase(), color: TP.COLORS[i % TP.COLORS.length], seed: 0, group: 0 };
+    const t = { id: uid('t'), players: [], name, short: name.replace(/^(les?|la|l'|fc|as|us)\s+/i, '').slice(0, 3).toUpperCase(), color: TP.COLORS[i % TP.COLORS.length], seed: 0, group: 0 };
     state.teams.push(t);
     return t;
+  };
+  TP.parsePlayers = (text) => String(text || '').split(/[\n;]+/).map((l) => l.trim()).filter(Boolean).slice(0, 40).map((l) => {
+    const m = /^(\d{1,3})\s*[-.:)]?\s+(.+)$/.exec(l);
+    return { id: uid('p'), num: m ? +m[1] : null, name: (m ? m[2] : l).slice(0, 40) };
+  });
+  TP.playerLabel = (p) => (p.num != null ? p.num + ' · ' : '') + p.name;
+  TP.findPlayer = (S, pid) => { for (const t of S.teams) { const p = (t.players || []).find((x) => x.id === pid); if (p) return { p, team: t }; } return null; };
+  // Décalage du planning : décale tous les matchs non commencés (à partir de fromT, minutes) de d minutes
+  TP.shiftSchedule = (S, d, fromT) => {
+    let n = 0;
+    S.matches.forEach((m) => { if (m.t != null && m.status === 'scheduled' && !m.bye && m.t >= (fromT || 0)) { m.t = Math.max(0, m.t + d); n++; } });
+    return n;
+  };
+  TP.swapMatches = (S, idA, idB) => {
+    const a = TP.match(S, idA), b = TP.match(S, idB);
+    if (!a || !b || a.status !== 'scheduled' || b.status !== 'scheduled') return false;
+    [a.t, b.t] = [b.t, a.t]; [a.field, b.field] = [b.field, a.field];
+    return true;
+  };
+  // Forfait d'une équipe (side 'a' ou 'b') : le match est terminé sur le score de forfait
+  TP.declareForfeit = (S, id, side, now) => {
+    const m = TP.match(S, id); if (!m || m.status === 'done') return false;
+    m.forfeit = side; m.status = 'done'; m.endedAt = now || Date.now(); m.sa = null; m.sb = null;
+    return true;
   };
   TP.team = (S, id) => (id ? S.teams.find((t) => t.id === id) || null : null);
   TP.tname = (S, id) => { const t = TP.team(S, id); return t ? t.name : '?'; };
@@ -157,6 +191,7 @@
 
   // Score effectif (forfait pris en compte)
   TP.effScore = (m, S) => {
+    if (S && S.settings) S = S.settings;
     let sa = m.sa == null ? 0 : +m.sa, sb = m.sb == null ? 0 : +m.sb;
     if (m.forfeit === 'a') { sa = 0; sb = Math.max(0, +S.forfeitScore || 0); }
     if (m.forfeit === 'b') { sb = 0; sa = Math.max(0, +S.forfeitScore || 0); }
@@ -176,6 +211,7 @@
     if (!src) return 'À déterminer';
     if (src.t === 'team') return TP.tname(S, src.id);
     if (src.t === 'bye') return 'Exempt';
+    if (src.t === 'rs') return src.w === 'a' ? 'Finaliste du tableau principal' : 'Finaliste du tableau des perdants';
     const t = TP.tie(S, src.tie);
     return (src.t === 'win' ? 'Vainqueur ' : 'Perdant ') + (t ? t.short : '?');
   };
@@ -348,6 +384,7 @@
       if (S.format === 'groups' && S.koEnabled && G > 0 && S.qualPerGroup > Math.floor(n / G)) errs.push('Trop de qualifiés par poule par rapport à la taille des poules.');
     }
     if (S.format === 'swiss' && S.swissRounds < 1) errs.push('Nombre de rondes invalide.');
+    if (S.format === 'ko' && S.koType === 'double' && n < 3) errs.push('La double élimination demande au moins 3 équipes.');
     if (S.schedule && (!S.fields || !S.fields.length)) errs.push('Ajoutez au moins un terrain (ou désactivez le planning automatique).');
     if (n > 64) errs.push('Maximum 64 équipes.');
     return errs;
@@ -387,7 +424,7 @@
   };
 
   TP.resetTournament = (state, keepTeams) => {
-    state.matches = []; state.ties = []; state.groups = []; state.swiss = null; state.phase = 'setup'; state.event = null; state.announcements = [];
+    state.matches = []; state.ties = []; state.groups = []; state.swiss = null; state.phase = 'setup'; state.event = null; state.announcements = []; state.feed = []; state.waits = {}; state.shootout = null;
     if (!keepTeams) state.teams = [];
   };
 
@@ -437,6 +474,11 @@
     if (n < 2) return false;
     let size = 2; while (size < n) size *= 2;
     const R = Math.log2(size);
+    const dbl = S.koType === 'double' && R >= 2;
+    const seq = ['W0', 'L1'];
+    for (let r = 1; r < R; r++) { seq.push('W' + r, 'L' + 2 * r); if (r < R - 1) seq.push('L' + (2 * r + 1)); }
+    seq.push('GF1', 'GF2');
+    const srOf = (c) => seq.indexOf(c) * 10;
     const cmp = (x, y) => (x.rank || 0) - (y.rank || 0) || ((y.row ? y.row.pts : 0) - (x.row ? x.row.pts : 0)) || ((y.row ? y.row.diff : 0) - (x.row ? x.row.diff : 0)) || ((y.row ? y.row.gf : 0) - (x.row ? x.row.gf : 0)) || ((x.seed || 999) - (y.seed || 999)) || ((x.group || 0) - (y.group || 0));
     const G = state.groups.length;
     let pairs = [];
@@ -450,18 +492,19 @@
       for (let i = 0; i < size; i += 2) pairs.push([list[ord[i] - 1] || null, list[ord[i + 1] - 1] || null]);
       fixSameGroup(pairs);
     }
-    const mk = (o) => { const t = Object.assign({ id: '', kind: 'main', round: 0, idx: 0, name: '', short: '', srcA: null, srcB: null, legs: 1, sr: 0, ta: null, tb: null, winner: null, loser: null, status: 'pending', bye: false, force: null, agg: null }, o); state.ties.push(t); return t; };
+    const mk = (o) => { const t = Object.assign({ id: '', kind: 'main', round: 0, idx: 0, name: '', short: '', srcA: null, srcB: null, legs: 1, sr: 0, ta: null, tb: null, winner: null, loser: null, status: 'pending', bye: false, br: 'W', voidW: false, voidL: false, force: null, agg: null }, o); state.ties.push(t); return t; };
     for (let r = 0; r < R; r++) {
       const cnt = size / Math.pow(2, r + 1), left = cnt * 2;
       for (let j = 0; j < cnt; j++) {
         let srcA, srcB;
         if (r === 0) { const p = pairs[j]; srcA = p[0] ? { t: 'team', id: p[0].id } : { t: 'bye' }; srcB = p[1] ? { t: 'team', id: p[1].id } : { t: 'bye' }; }
         else { srcA = { t: 'win', tie: `R${r - 1}_${2 * j}` }; srcB = { t: 'win', tie: `R${r - 1}_${2 * j + 1}` }; }
-        mk({ id: `R${r}_${j}`, round: r, idx: j, name: (RN[left] || `Tour de ${left}`) + (cnt > 1 ? ' ' + (j + 1) : ''), short: (RS[left] || 'T' + left) + (cnt > 1 ? j + 1 : ''), srcA, srcB, legs: left === 2 ? S.finalLegs : S.koLegs, sr: r * 10, bye: srcA.t === 'bye' || srcB.t === 'bye' });
+        const tt = mk({ id: `R${r}_${j}`, round: r, idx: j, name: (RN[left] || `Tour de ${left}`) + (cnt > 1 ? ' ' + (j + 1) : ''), short: (RS[left] || 'T' + left) + (cnt > 1 ? j + 1 : ''), srcA, srcB, legs: dbl ? 1 : (left === 2 ? S.finalLegs : S.koLegs), sr: dbl ? srOf('W' + r) : r * 10, bye: srcA.t === 'bye' || srcB.t === 'bye', voidL: srcA.t === 'bye' || srcB.t === 'bye' });
+        if (dbl && left === 2) { tt.name = 'Finale du tableau principal'; tt.short = 'FP'; }
       }
     }
     const noBye = (round) => state.ties.filter((t) => t.kind === 'main' && t.round === round).every((t) => !t.bye);
-    if (S.placement !== 'none' && R >= 2 && noBye(R - 2)) {
+    if (!dbl && S.placement !== 'none' && R >= 2 && noBye(R - 2)) {
       mk({ id: 'T3', kind: 'third', name: 'Match pour la 3e place', short: '3P', srcA: { t: 'lose', tie: `R${R - 2}_0` }, srcB: { t: 'lose', tie: `R${R - 2}_1` }, legs: 1, sr: (R - 1) * 10 - 5 });
       if (S.placement === 'top8' && R >= 3 && noBye(R - 3)) {
         const q = (i) => `R${R - 3}_${i}`;
@@ -470,6 +513,25 @@
         mk({ id: 'C5', kind: 'place', name: 'Match pour la 5e place', short: '5P', srcA: { t: 'win', tie: 'C1' }, srcB: { t: 'win', tie: 'C2' }, legs: 1, sr: (R - 1) * 10 - 5 });
         mk({ id: 'C7', kind: 'place', name: 'Match pour la 7e place', short: '7P', srcA: { t: 'lose', tie: 'C1' }, srcB: { t: 'lose', tie: 'C2' }, legs: 1, sr: (R - 1) * 10 - 5 });
       }
+    }
+    if (dbl) {
+      const byT = (id) => state.ties.find((t) => t.id === id);
+      const sv = (src) => (src.t === 'bye' ? true : src.t === 'win' ? !!byT(src.tie).voidW : src.t === 'lose' ? !!byT(src.tie).voidL : false);
+      const mkL = (o) => { const a = sv(o.srcA), b = sv(o.srcB); return mk(Object.assign({ kind: 'lb', br: 'L', legs: 1, bye: a || b, voidW: a && b, voidL: a || b }, o)); };
+      let ids = [];
+      for (let j = 0; j < size / 4; j++) ids.push(mkL({ id: `L1_${j}`, round: 1, idx: j, name: `Tableau des perdants · tour 1 · ${j + 1}`, short: `L1.${j + 1}`, srcA: { t: 'lose', tie: `R0_${2 * j}` }, srcB: { t: 'lose', tie: `R0_${2 * j + 1}` }, sr: srOf('L1') }).id);
+      for (let r = 1; r < R; r++) {
+        const cnt = size / Math.pow(2, r + 1), nd = [];
+        for (let j = 0; j < cnt; j++) nd.push(mkL({ id: `L${2 * r}_${j}`, round: 2 * r, idx: j, name: `Tableau des perdants · tour ${2 * r}${cnt > 1 ? ' · ' + (j + 1) : ' (finale)'}`, short: `L${2 * r}.${j + 1}`, srcA: { t: 'win', tie: ids[j] }, srcB: { t: 'lose', tie: `R${r}_${cnt - 1 - j}` }, sr: srOf('L' + 2 * r) }).id);
+        ids = nd;
+        if (r < R - 1) {
+          const c2 = cnt / 2, n2 = [];
+          for (let j = 0; j < c2; j++) n2.push(mkL({ id: `L${2 * r + 1}_${j}`, round: 2 * r + 1, idx: j, name: `Tableau des perdants · tour ${2 * r + 1}${c2 > 1 ? ' · ' + (j + 1) : ''}`, short: `L${2 * r + 1}.${j + 1}`, srcA: { t: 'win', tie: ids[2 * j] }, srcB: { t: 'win', tie: ids[2 * j + 1] }, sr: srOf('L' + (2 * r + 1)) }).id);
+          ids = n2;
+        }
+      }
+      mk({ id: 'GF1', kind: 'gf', br: 'G', round: 0, name: 'Grande finale', short: 'GF', srcA: { t: 'win', tie: `R${R - 1}_0` }, srcB: { t: 'win', tie: ids[0] }, legs: 1, sr: srOf('GF1') });
+      if (S.gfReset) mk({ id: 'GF2', kind: 'gf', br: 'G', round: 1, name: 'Finale (reset)', short: 'GF2', srcA: { t: 'rs', tie: 'GF1', w: 'a' }, srcB: { t: 'rs', tie: 'GF1', w: 'b' }, legs: 1, sr: srOf('GF2') });
     }
     state.ties.forEach((t) => {
       if (t.bye) return;
@@ -487,18 +549,25 @@
     if (!ties.length) return reset;
     const byId = {};
     ties.forEach((t) => (byId[t.id] = t));
-    const res = (src) => { if (!src) return null; if (src.t === 'team') return src.id; if (src.t === 'bye') return 'BYE'; const t = byId[src.tie]; if (!t) return null; return src.t === 'win' ? t.winner : t.loser; };
+    const res = (src) => {
+      if (!src) return null; if (src.t === 'team') return src.id; if (src.t === 'bye') return 'BYE';
+      const t = byId[src.tie]; if (!t) return null;
+      if (src.t === 'rs') { if (!t.winner) return null; return t.winner === t.tb ? (src.w === 'a' ? t.ta : t.tb) : 'BYE'; }
+      if (src.t === 'win') return t.voidW ? 'BYE' : t.winner;
+      return t.voidL ? 'BYE' : t.loser;
+    };
     for (const t of ties) {
       let ta = res(t.srcA), tb = res(t.srcB);
       t.winner = null; t.loser = null; t.agg = null; t.status = 'pending';
       if (t.bye) {
         const real = ta === 'BYE' ? tb : ta;
         t.ta = real && real !== 'BYE' ? real : null; t.tb = null;
-        t.winner = t.ta; t.status = t.winner ? 'done' : 'pending';
+        t.winner = t.ta; t.status = t.winner ? 'done' : t.voidW ? 'void' : 'pending';
         continue;
       }
       t.ta = ta === 'BYE' ? null : ta; t.tb = tb === 'BYE' ? null : tb;
       const ms = state.matches.filter((m) => m.tie === t.id).sort((x, y) => x.leg - y.leg);
+      if (t.kind === 'gf') { const vd = ta === 'BYE' && tb === 'BYE'; ms.forEach((m) => { m.bye = vd; }); if (vd) { t.status = 'void'; continue; } }
       ms.forEach((m) => {
         const na = m.leg === 1 ? t.ta : t.tb, nb = m.leg === 1 ? t.tb : t.ta;
         if (m.a !== na || m.b !== nb) {
@@ -692,8 +761,8 @@
 
   TP.isFinished = (S) => {
     if (S.phase === 'setup' || !S.matches.length) return false;
-    if (!S.matches.every((m) => m.status === 'done')) return false;
-    if (S.ties && S.ties.length) return S.ties.every((t) => t.bye || t.winner);
+    if (!S.matches.filter((m) => !m.bye).every((m) => m.status === 'done')) return false;
+    if (S.ties && S.ties.length) return S.ties.every((t) => t.bye || t.status === 'void' || t.winner);
     if (S.swiss) return S.swiss.round >= S.swiss.total;
     if (S.settings.format === 'groups' && S.settings.koEnabled) return false;
     return true;
@@ -709,6 +778,23 @@
 
   TP.finalRanking = (S) => {
     const out = [], ties = S.ties || [];
+    if (ties.some((t) => t.kind === 'gf')) {
+      const gf1 = ties.find((t) => t.id === 'GF1'), gf2 = ties.find((t) => t.id === 'GF2');
+      let champ = null, run = null;
+      if (gf2 && gf2.status !== 'void' && gf2.winner) { champ = gf2.winner; run = gf2.loser; }
+      else if (gf1 && gf1.winner && (!gf2 || gf2.status === 'void')) { champ = gf1.winner; run = gf1.loser; }
+      if (!champ) return out;
+      out.push({ label: '1er', ids: [champ] }, { label: '2e', ids: [run] });
+      const lb = ties.filter((t) => t.kind === 'lb');
+      let place = 3;
+      for (let r = Math.max(...lb.map((t) => t.round)); r >= 1; r--) {
+        const ls = lb.filter((t) => t.round === r).map((t) => t.loser).filter(Boolean);
+        if (!ls.length) continue;
+        out.push({ label: ls.length === 1 ? place + 'e' : `${place}e-${place + ls.length - 1}e`, ids: ls });
+        place += ls.length;
+      }
+      return out;
+    }
     if (ties.length) {
       const main = ties.filter((t) => t.kind === 'main');
       const R = Math.max(...main.map((t) => t.round)) + 1;
@@ -745,7 +831,7 @@
     S.matches.forEach((m) => (m.events || []).forEach((e) => {
       if (e.type !== 'goal' || !e.player) return;
       const tid = e.side === 'a' ? m.a : m.b;
-      const k = tid + '|' + e.player.trim().toLowerCase();
+      const k = tid + '|' + (e.pid || e.player.trim().toLowerCase());
       (map[k] = map[k] || { player: e.player.trim(), team: tid, goals: 0 }).goals += e.pts || 1;
     }));
     return Object.values(map).sort((a, b) => b.goals - a.goals || a.player.localeCompare(b.player));
@@ -762,6 +848,8 @@
     out.push('Départage : ' + (x.tiebreakers || []).map((c) => TP.TIEBREAKERS[c]).filter(Boolean).join(' → '));
     if (x.format === 'groups' && x.koEnabled) out.push(`Qualifiés : ${x.qualPerGroup} par poule` + (x.wildcards ? ` + ${x.wildcards} meilleur(s) ${x.qualPerGroup + 1}e` : ''));
     if (x.format === 'ko' || x.koEnabled) out.push(x.koPens ? 'En cas d’égalité en phase finale : tirs au but' : 'En cas d’égalité en phase finale : décision de l’organisateur');
+    if ((x.format === 'ko' || x.koEnabled) && x.koType === 'double') out.push('Double élimination : une équipe est éliminée après sa 2e défaite' + (x.gfReset ? ' (finale rejouée si le tableau des perdants gagne)' : ''));
+    if (x.suspensions) out.push(`Suspensions : ${x.suspYellows ? x.suspYellows + ' cartons jaunes = 1 match, ' : ''}carton rouge = ${x.suspRed} match(s)`);
     if (x.format === 'swiss') out.push(`${x.swissRounds} rondes · appariements selon le classement`);
     return out;
   };
@@ -822,7 +910,7 @@
       m[k] = (m[k] || 0) + pts;
       if (m.sa == null) m.sa = 0; if (m.sb == null) m.sb = 0;
       const min = Math.floor(TP.clockMs(m, now) / 60000) + 1;
-      if (S.settings.trackScorers) m.events.push({ id: uid('v'), type: 'goal', side, pts, player: (o.player || '').slice(0, 40), min, ts: now });
+      if (S.settings.trackScorers) m.events.push({ id: uid('v'), type: 'goal', side, pts, player: (o.player || '').slice(0, 40), pid: o.pid || null, min, ts: now });
       const tid = side === 'a' ? m.a : m.b;
       const unit = (TP.SPORTS[S.meta.sport] || TP.SPORTS.custom).unit;
       const title = unit === 'but' ? 'BUT !' : unit === 'set' ? 'SET !' : pts > 1 ? '+' + pts + ' POINTS' : 'POINT !';
@@ -830,10 +918,10 @@
       const t = S.settings.autoEndAt;
       if (t > 0 && m[k] >= t) TP.act.end(S, id, now);
     },
-    card(S, id, side, type, player, now) {
+    card(S, id, side, type, player, now, pid) {
       const m = TP.match(S, id); if (!m) return;
       const min = Math.floor(TP.clockMs(m, now) / 60000) + 1;
-      m.events.push({ id: uid('v'), type, side, player: (player || '').slice(0, 40), min, ts: now });
+      m.events.push({ id: uid('v'), type, side, player: (player || '').slice(0, 40), pid: pid || null, min, ts: now });
     },
     delEvent(S, id, evId) {
       const m = TP.match(S, id); if (!m) return;
@@ -847,6 +935,102 @@
       m.sa = sa === '' || sa == null ? null : Math.max(0, parseInt(sa, 10) || 0);
       m.sb = sb === '' || sb == null ? null : Math.max(0, parseInt(sb, 10) || 0);
     },
+  };
+
+
+  /* ============ Joueurs : suspensions, statistiques, pronostics, MVP, palmarès ============ */
+  // Joueurs suspendus pour le prochain match d'une équipe (cartons rouges / cumul de jaunes)
+  TP.suspensions = (S, teamId, beforeId) => {
+    const x = S.settings;
+    if (!x.suspensions) return [];
+    const key = (e) => (e.pid ? e.pid : e.player ? 'n:' + e.player.trim().toLowerCase() : null);
+    const st = {};
+    const ms = S.matches.filter((m) => !m.bye && (m.a === teamId || m.b === teamId) && (m.status === 'done' || m.status === 'live') && m.id !== beforeId)
+      .sort((a, b) => (a.startedAt || a.t || 0) - (b.startedAt || b.t || 0));
+    const stop = beforeId ? TP.match(S, beforeId) : null;
+    for (const m of ms) {
+      if (stop && (m.startedAt || m.t || 0) > (stop.startedAt || stop.t || 1e12)) continue;
+      Object.values(st).forEach((o) => { if (o.serve > 0) o.serve--; });
+      (m.events || []).forEach((e) => {
+        if ((e.type !== 'yellow' && e.type !== 'red') || (e.side === 'a' ? m.a : m.b) !== teamId) return;
+        const k = key(e); if (!k) return;
+        const o = (st[k] = st[k] || { k, name: e.player || '', pid: e.pid || null, yc: 0, serve: 0 });
+        if (e.type === 'red') o.serve += Math.max(1, x.suspRed | 0);
+        else { o.yc++; if (x.suspYellows > 0 && o.yc % x.suspYellows === 0) o.serve++; }
+      });
+    }
+    const T = TP.team(S, teamId);
+    return Object.values(st).filter((o) => o.serve > 0).map((o) => { const p = o.pid && T ? (T.players || []).find((q) => q.id === o.pid) : null; return { pid: o.pid, name: p ? p.name : o.name, serve: o.serve }; });
+  };
+  TP.yellowCount = (S, teamId, pid) => S.matches.reduce((n, m) => n + (m.events || []).filter((e) => e.type === 'yellow' && e.pid === pid && (e.side === 'a' ? m.a : m.b) === teamId).length, 0);
+
+  // Statistiques globales du tournoi
+  TP.stats = (S) => {
+    const done = S.matches.filter((m) => m.status === 'done' && !m.bye);
+    const goals = done.reduce((n, m) => { const e = TP.effScore(m, S); return n + e[0] + e[1]; }, 0);
+    let big = null, high = null;
+    const per = {};
+    S.teams.forEach((t) => (per[t.id] = { id: t.id, p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, cs: 0, form: [] }));
+    done.slice().sort((a, b) => (a.endedAt || 0) - (b.endedAt || 0)).forEach((m) => {
+      const e = TP.effScore(m, S), d = Math.abs(e[0] - e[1]);
+      if (!big || d > big.diff) big = { m, diff: d };
+      if (!high || e[0] + e[1] > high.total) high = { m, total: e[0] + e[1] };
+      [['a', 0, 1], ['b', 1, 0]].forEach(([k, i, j]) => {
+        const r = per[k === 'a' ? m.a : m.b]; if (!r) return;
+        r.p++; r.gf += e[i]; r.ga += e[j]; if (e[j] === 0) r.cs++;
+        const res = e[i] > e[j] ? 'w' : e[i] < e[j] ? 'l' : 'd'; r[res]++; r.form.push(res.toUpperCase());
+      });
+    });
+    const arr = Object.values(per).filter((r) => r.p);
+    const best = (f, dir) => arr.length ? arr.slice().sort((a, b) => dir * (f(b) - f(a)))[0] : null;
+    let yellow = 0, red = 0;
+    S.matches.forEach((m) => (m.events || []).forEach((e) => { if (e.type === 'yellow') yellow++; else if (e.type === 'red') red++; }));
+    return { played: done.length, goals, avg: done.length ? Math.round((goals / done.length) * 100) / 100 : 0, big, high, yellow, red, per,
+      attack: best((r) => r.gf, 1), defense: arr.length ? arr.slice().sort((a, b) => a.ga - b.ga || b.p - a.p)[0] : null, cleanSheets: best((r) => r.cs, 1), scorers: TP.scorers(S).slice(0, 5) };
+  };
+
+  // Pronostics : points d'un pari {a,b} sur un match terminé
+  TP.predPoints = (S, m, pick) => {
+    if (!m || m.status !== 'done' || !pick) return null;
+    const e = TP.effScore(m, S), pa = +pick[0], pb = +pick[1];
+    if (isNaN(pa) || isNaN(pb)) return null;
+    if (pa === e[0] && pb === e[1]) return S.settings.predExact;
+    return Math.sign(pa - pb) === Math.sign(e[0] - e[1]) ? S.settings.predOutcome : 0;
+  };
+  TP.predBoard = (S, preds) => Object.entries(preds || {}).map(([cid, o]) => {
+    let pts = 0, exact = 0, ok = 0, n = 0;
+    Object.entries(o.picks || {}).forEach(([mid, pick]) => {
+      const m = TP.match(S, mid), v = TP.predPoints(S, m, pick);
+      if (v == null) return;
+      n++; pts += v; if (v === S.settings.predExact && v > 0) exact++; else if (v > 0) ok++;
+    });
+    return { cid, name: o.name, pts, exact, ok, n, total: Object.keys(o.picks || {}).length };
+  }).filter((r) => r.total > 0).sort((a, b) => b.pts - a.pts || b.exact - a.exact || a.name.localeCompare(b.name));
+
+  // Joueur du match : votes {matchId:{cid:pid}} -> résultats
+  TP.mvpResults = (S, votes) => {
+    const out = {};
+    Object.entries(votes || {}).forEach(([mid, v]) => {
+      const cnt = {};
+      Object.values(v).forEach((pid) => { cnt[pid] = (cnt[pid] || 0) + 1; });
+      const list = Object.entries(cnt).map(([pid, n]) => { const f = TP.findPlayer(S, pid); return f ? { pid, n, name: f.p.name, num: f.p.num, team: f.team.id } : null; }).filter(Boolean).sort((a, b) => b.n - a.n);
+      if (list.length) out[mid] = { total: list.reduce((n, x) => n + x.n, 0), list };
+    });
+    return out;
+  };
+
+  // Palmarès : résumé de l'édition courante
+  TP.summary = (S) => {
+    const fr = TP.finalRanking(S), nm = (r) => (r ? r.ids.map((id) => TP.tname(S, id)).join(' / ') : '');
+    const st = TP.stats(S), sc = TP.scorers(S)[0];
+    return { edition: (S.meta.edition || 1), name: S.meta.name, date: S.settings.date || new Date().toISOString().slice(0, 10), champion: nm(fr[0]), runnerUp: nm(fr[1]), third: nm(fr[2]), teams: S.teams.length, matches: st.played, goals: st.goals, topScorer: sc ? `${sc.player} (${sc.goals})` : '' };
+  };
+  TP.archiveEdition = (S) => {
+    const sm = TP.summary(S);
+    S.history = (S.history || []).filter((h) => h.edition !== sm.edition);
+    S.history.push(sm);
+    S.history.sort((a, b) => a.edition - b.edition);
+    return sm;
   };
 
   /* ============ Diff / patch (diffusion légère vers les spectateurs) ============ */

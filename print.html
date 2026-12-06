@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Impression</title>
+<link rel="stylesheet" href="/app.css">
+<style>
+@page { size: A4 landscape; margin: 0; }
+body { background: #e5e7eb; color: #111; --tx:#111; --mut:#475569; }
+.bar { position: sticky; top: 0; z-index: 9; background: #0f172a; color: #fff; padding: .6rem 1rem; display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
+.bar .btn { background: #1e293b; color: #fff; }
+.pg { width: 297mm; height: 210mm; margin: 1rem auto; background: #fff; position: relative; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 16mm 20mm; page-break-after: always; box-shadow: 0 2px 12px #0004; font-family: Georgia, 'Times New Roman', serif; }
+.pg.por { }
+.pg .frame { position: absolute; inset: 7mm; border: 2.5mm double var(--c, #1d4ed8); pointer-events: none; }
+.pg .lg { font-size: 22mm; line-height: 1; } .pg h1 { font-family: Georgia, serif; font-size: 20mm; color: var(--c, #1d4ed8); letter-spacing: .08em; text-transform: uppercase; }
+.pg .tn { font-size: 16mm; font-weight: 700; margin: 4mm 0; } .pg .tx { font-size: 6.5mm; max-width: 220mm; line-height: 1.4; }
+.pg .rk { font-size: 12mm; margin: 3mm 0; color: var(--c, #1d4ed8); font-weight: 700; } .pg .sg { margin-top: 12mm; font-size: 5mm; color: #475569; }
+.pod { display: flex; align-items: flex-end; gap: 6mm; margin: 8mm 0; }
+.pod > div { width: 70mm; border-radius: 4mm 4mm 0 0; color: #fff; padding: 4mm; font-weight: 700; font-size: 7mm; display: flex; flex-direction: column; justify-content: flex-start; align-items: center; gap: 2mm; }
+.pod .p1 { height: 80mm; background: #ca8a04; } .pod .p2 { height: 60mm; background: #64748b; } .pod .p3 { height: 48mm; background: #9a3412; }
+.pod .md { font-size: 16mm; }
+.qrp { margin: 8mm 0; } .qrp div { display: inline-block; }
+table.sh { border-collapse: collapse; width: 100%; font-size: 3.6mm; } table.sh th, table.sh td { border: .3mm solid #475569; padding: .6mm 1.5mm; text-align: center; height: 6.4mm; } table.sh th { background: #e2e8f0; }
+.pg.sheet { justify-content: flex-start; padding: 12mm 14mm; gap: 2mm; } .two { display: grid; grid-template-columns: 1fr 34mm 1fr; gap: 4mm; width: 100%; align-items: start; } .mid { font-family: var(--fh, sans-serif); font-weight: 700; font-size: 6mm; padding-top: 30mm; } .mid span { font-size: 7mm; }
+@media print { body { background: #fff; } .bar { display: none; } .pg { margin: 0; box-shadow: none; } }
+</style>
+</head>
+<body>
+<div class="bar"><b id="ttl">Impression</b><span id="tabs"></span><span style="flex:1"></span><button class="btn" onclick="print()">🖨️ Imprimer / enregistrer en PDF</button></div>
+<div id="out"><div class="empty">Chargement…</div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="/engine.js"></script>
+<script src="/ui.js"></script>
+<script src="/print.js"></script>
+</body>
+</html>

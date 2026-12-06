@@ -104,16 +104,26 @@
     return `<div class="tie ${t.status}"${click}><div class="tie-h"><span>${esc(t.name)}</span><span>${esc(info)}</span></div><div class="tl ${cls('a')}">${tieSide(S, t, 'a')}${sc('a')}</div><div class="tl ${cls('b')}">${tieSide(S, t, 'b')}${sc('b')}</div></div>`;
   };
   UI.bracket = (S, o) => {
-    const ties = S.ties || [];
+    const ties = (S.ties || []).filter((t) => !t.voidW && t.status !== 'void');
     if (!ties.length) return '<div class="empty"><b>🏆</b>La phase finale n’est pas encore générée.</div>';
-    const main = ties.filter((t) => t.kind === 'main');
-    const R = Math.max(...main.map((t) => t.round)) + 1;
-    let html = '<div class="br">';
-    for (let r = 0; r < R; r++) {
-      const col = main.filter((t) => t.round === r);
-      html += `<div class="br-col"><h5>${esc(col[0].name.replace(/ \d+$/, ''))}${col.length > 1 ? 's' : ''}</h5>${col.map((t) => UI.tieCard(S, t, o)).join('')}</div>`;
+    const cols = (list, title) => {
+      if (!list.length) return '';
+      const R = Math.max(...list.map((t) => t.round)) + 1;
+      let h = (title ? `<h4 class="br-t">${title}</h4>` : '') + '<div class="br">';
+      for (let r = 0; r < R; r++) {
+        const col = list.filter((t) => t.round === r);
+        if (!col.length) continue;
+        h += `<div class="br-col"><h5>${esc(col[0].name.replace(/( ·)? \d+$/, '').replace(/ · \d+$/, ''))}${col.length > 1 && !col[0].br ? 's' : (col.length > 1 && col[0].br === 'W' ? 's' : '')}</h5>${col.map((t) => UI.tieCard(S, t, o)).join('')}</div>`;
+      }
+      return h + '</div>';
+    };
+    let html;
+    if (S.settings.koType === 'double' || ties.some((t) => t.br)) {
+      html = cols(ties.filter((t) => t.br === 'W'), 'Tableau principal') + cols(ties.filter((t) => t.br === 'L'), 'Tableau des perdants') + cols(ties.filter((t) => t.br === 'G'), 'Grande finale');
+      return html;
     }
-    html += '</div>';
+    const main = ties.filter((t) => t.kind === 'main');
+    html = cols(main, '');
     const extra = ties.filter((t) => t.kind !== 'main');
     if (extra.length) html += `<div class="br-extra">${extra.map((t) => UI.tieCard(S, t, o)).join('')}</div>`;
     return html;
@@ -130,6 +140,26 @@
     const l = TP.scorers(S).slice(0, n || 10);
     if (!l.length) return '<div class="empty">Aucun buteur renseigné pour l’instant.</div>';
     return `<table class="st"><thead><tr><th>#</th><th class="tn">Joueur</th><th>Pts</th></tr></thead><tbody>${l.map((s, i) => `<tr><td class="pos">${i + 1}</td><td class="tn"><b>${esc(s.player)}</b> <small>${UI.tm(S, s.team)}</small></td><td class="pts">${s.goals}</td></tr>`).join('')}</tbody></table>`;
+  };
+
+
+  /* ---------- Statistiques & palmarès ---------- */
+  UI.statsHtml = (S) => {
+    const st = TP.stats(S);
+    if (!st.played) return '<div class="empty">Les statistiques apparaîtront après les premiers matchs terminés.</div>';
+    const tile = (v, l) => `<div class="stt"><b>${esc(v)}</b><small>${esc(l)}</small></div>`;
+    const mt = (x) => x ? `${esc(TP.sideName(S, x.m, 'a'))} ${TP.effScore(x.m, S).join('–')} ${esc(TP.sideName(S, x.m, 'b'))}` : '';
+    let h = `<div class="stats">${tile(st.played, 'matchs joués')}${tile(st.goals, 'buts / points')}${tile(st.avg, 'par match')}${S.settings.cards ? tile(st.yellow, '🟨 jaunes') + tile(st.red, '🟥 rouges') : ''}</div><div class="card" style="margin-top:.6em"><table class="st"><tbody>`;
+    if (st.attack) h += `<tr><td>Meilleure attaque</td><td class="tn">${UI.tm(S, st.attack.id)}</td><td class="pts">${st.attack.gf}</td></tr>`;
+    if (st.defense) h += `<tr><td>Meilleure défense</td><td class="tn">${UI.tm(S, st.defense.id)}</td><td class="pts">${st.defense.ga}</td></tr>`;
+    if (st.big && st.big.diff > 0) h += `<tr><td>Plus large victoire</td><td class="tn" colspan="2">${mt(st.big)}</td></tr>`;
+    if (st.high) h += `<tr><td>Match le plus prolifique</td><td class="tn" colspan="2">${mt(st.high)}</td></tr>`;
+    return h + '</tbody></table></div>';
+  };
+  UI.historyHtml = (S) => {
+    const l = (S.history || []).slice().reverse();
+    if (!l.length) return '<div class="empty"><b>📜</b>Pas encore d’éditions précédentes.</div>';
+    return `<table class="st"><thead><tr><th>Édition</th><th class="tn">Champion</th><th class="tn">2e</th><th class="tn">3e</th></tr></thead><tbody>${l.map((h) => `<tr><td class="pos">${esc(h.edition)}<br><small>${esc(h.date || '')}</small></td><td class="tn"><b>🥇 ${esc(h.champion || '—')}</b></td><td class="tn">${esc(h.runnerUp || '—')}</td><td class="tn">${esc(h.third || '—')}</td></tr>`).join('')}</tbody></table>`;
   };
 
   /* ---------- QR code ---------- */
@@ -186,6 +216,8 @@
         o.onState(state, 'patch', d);
       });
       es.addEventListener('presence', (e) => o.onPresence && o.onPresence(JSON.parse(e.data)));
+      es.addEventListener('social', (e) => o.onSocial && o.onSocial(JSON.parse(e.data)));
+      es.addEventListener('inbox', (e) => o.onInbox && o.onInbox(JSON.parse(e.data)));
       es.addEventListener('gone', () => o.onGone && o.onGone());
       es.onerror = () => {
         status('off');

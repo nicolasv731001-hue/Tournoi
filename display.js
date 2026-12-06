@@ -5,8 +5,8 @@
   const esc = TP.esc;
   const ID = location.pathname.split('/')[2];
   const PREVIEW = /preview=1/.test(location.search);
-  let S = null, net = null, idx = 0, sub = 0, lastKey = '', timer = null, seenEvent = null, ovlTimer = null, offBadge = null;
-  const NAMES = { live: 'En direct', standings: 'Classements', next: 'Prochains matchs', results: 'Résultats', bracket: 'Phase finale', scorers: 'Meilleurs marqueurs', qr: 'Suivez en direct', sponsors: 'Partenaires', message: 'Information', podium: 'Podium' };
+  let soc = { board: [], mvp: {}, wall: [] }, wallI = 0, S = null, net = null, idx = 0, sub = 0, lastKey = '', timer = null, seenEvent = null, ovlTimer = null, offBadge = null;
+  const NAMES = { menu: 'Buvette', wall: 'Mur de photos', mvp: 'Joueur du match', predictions: 'Pronostics', history: 'Palmarès', live: 'En direct', standings: 'Classements', next: 'Prochains matchs', results: 'Résultats', bracket: 'Phase finale', scorers: 'Meilleurs marqueurs', qr: 'Suivez en direct', sponsors: 'Partenaires', message: 'Information', podium: 'Podium' };
   const now = () => (net ? net.now() : Date.now());
 
   /* ---- scènes ---- */
@@ -64,7 +64,15 @@
   function sceneSponsors() {
     const l = S.display.sponsors || [];
     if (!l.length) return null;
-    return { html: head('Nos partenaires') + `<div class="sponsors">${l.map((x) => (/^https?:\/\//.test(x) ? `<img src="${esc(x)}" alt="">` : `<div>${esc(x)}</div>`)).join('')}</div>` };
+    const x = l[sub % l.length];
+    const sk = x + '|' + sub, tn = Date.now();
+    if (!PREVIEW && !(window._sp && window._sp[0] === sk && tn - window._sp[1] < 3000)) { window._sp = [sk, tn]; try { navigator.sendBeacon(`/api/t/${ID}/sponsor`, new Blob([JSON.stringify({ name: x, sec: S.display.sponsorSec || 6 })], { type: 'application/json' })); } catch (e) { /* */ } }
+    return { html: head('Nos partenaires') + `<div class="sponsors one">${/^https?:\/\//.test(x) ? `<img src="${esc(x)}" alt="" style="max-height:60vh;max-width:80vw">` : `<div style="font-size:7rem">${esc(x)}</div>`}</div>`, pages: l.length, sec: S.display.sponsorSec || 6 };
+  }
+  function sceneShoot() {
+    const so = S.shootout, m = so && TP.match(S, so.mid); if (!m) return null;
+    const row = (side) => { const k = so[side]; const n = Math.max(5, k.length); let c = ''; for (let i = 0; i < n; i++) c += `<span class="kick ${i < k.length ? (k[i] ? 'ok' : 'ko') : ''}">${i < k.length ? (k[i] ? '⚽' : '✕') : ''}</span>`; return `<div class="krow"><div class="kn">${esc(TP.sideName(S, m, side))}</div><div class="ks">${c}</div><div class="kt">${k.filter(Boolean).length}</div></div>`; };
+    return { html: head('🥅 Tirs au but') + `<div class="shoot">${row('a')}${row('b')}</div>` };
   }
   function sceneMessage() { if (!S.display.message.trim()) return null; return { html: `<div class="msgbig">${esc(S.display.message)}</div>` }; }
   function scenePodium() {
@@ -73,7 +81,37 @@
     const pl = (i, c) => { const r = fr[i]; return r ? `<div class="pl ${c}"><div class="nm">${r.ids.map((id) => esc(TP.tname(S, id))).join(' / ')}</div><div class="blk">${i + 1}</div></div>` : ''; };
     return { html: `<div class="podium">${pl(1, 'p2')}${pl(0, 'p1')}${pl(2, 'p3')}</div>`, after: () => confetti() };
   }
-  const SC = { live: sceneLive, standings: sceneStandings, next: sceneNext, results: sceneResults, bracket: sceneBracket, scorers: sceneScorers, qr: sceneQR, sponsors: sceneSponsors, message: sceneMessage, podium: scenePodium };
+
+  /* ---- scènes sociales ---- */
+  function sceneMenu() {
+    const mn = S.menu || {};
+    if (!(mn.items || []).length && !mn.note) return null;
+    const rows = (mn.items || []).map((l) => { const [n, p] = String(l).split('|').map((x) => x.trim()); return `<div class="mrow"><span>${esc(n)}</span><i></i><b>${esc(p || '')}</b></div>`; }).join('');
+    return { html: head('🍔 Buvette') + `<div class="menu">${mn.hours ? `<div class="mh">${esc(mn.hours)}</div>` : ''}${mn.note ? `<div class="mnote">${esc(mn.note)}</div>` : ''}<div class="mrows">${rows}</div></div>` };
+  }
+  function sceneWall() {
+    const w = soc.wall || [];
+    if (!w.length) return null;
+    const p = w[sub % w.length];
+    return { html: `<div class="wallp"><img src="/api/t/${ID}/photo/${p.id}" alt="">${p.cap ? `<div class="cap">${esc(p.cap)}</div>` : ''}<div class="by">📸 ${esc(p.name || '')}</div></div>`, pages: w.length };
+  }
+  function sceneMvp() {
+    if (!S.public.mvp) return null;
+    const done = TP.recent(S, 20).filter((m) => soc.mvp[m.id]);
+    if (!done.length) return null;
+    const m = done[sub % done.length], r = soc.mvp[m.id], top = r.list[0];
+    return { html: head('⭐ Joueur du match') + `<div class="mvp"><div class="mm">${esc(TP.sideName(S, m, 'a'))} ${TP.effScore(m, S).join(' – ')} ${esc(TP.sideName(S, m, 'b'))}</div><div class="mn">${esc(top.name)}</div><div class="mt">${UI.tm(S, top.team)} · ${Math.round(100 * top.n / r.total)} % des ${r.total} vote(s)</div><div class="mo">${r.list.slice(1, 4).map((x) => `${esc(x.name)} (${x.n})`).join(' · ')}</div></div>`, pages: done.length };
+  }
+  function scenePred() {
+    if (!S.public.predictions || !(soc.board || []).length) return null;
+    return { html: head('🔮 Classement des pronostics') + `<div class="card" style="max-width:56rem"><table class="st"><thead><tr><th>#</th><th class="tn">Pronostiqueur</th><th>Exacts</th><th>Pts</th></tr></thead><tbody>${soc.board.slice(0, Math.max(5, S.display.perPage)).map((r, i) => `<tr><td class="pos">${i + 1}</td><td class="tn"><b>${esc(r.name)}</b></td><td>${r.exact}</td><td class="pts">${r.pts}</td></tr>`).join('')}</tbody></table></div><p style="margin-top:1rem;font-size:1.6rem;text-align:center">Jouez sur ${esc(UI.baseUrl(S))}/w/${ID}</p>` };
+  }
+  function sceneHistory() {
+    if (!(S.history || []).length) return null;
+    return { html: head('📜 Palmarès') + `<div class="card" style="max-width:70rem">${UI.historyHtml(S)}</div>` };
+  }
+  async function loadSocial() { try { const r = await fetch(`/api/t/${ID}/social`, { cache: 'no-store' }); if (r.ok) { soc = await r.json(); if (S) refresh(); } } catch (e) { /* */ } }
+  const SC = { menu: sceneMenu, wall: sceneWall, mvp: sceneMvp, predictions: scenePred, history: sceneHistory, live: sceneLive, standings: sceneStandings, next: sceneNext, results: sceneResults, bracket: sceneBracket, scorers: sceneScorers, qr: sceneQR, sponsors: sceneSponsors, message: sceneMessage, podium: scenePodium };
 
   function setupScene() {
     return { html: `<div class="qrscene"><div class="qrbox" id="bigqr"></div><div><h2>${esc(S.meta.name)}</h2><p>${S.teams.length} équipe(s) inscrite(s) · le tournoi va commencer</p><p>Scannez pour suivre en direct</p></div></div>`, after: () => UI.qr($('#bigqr'), `${UI.baseUrl(S)}/w/${ID}`, 320) };
@@ -82,11 +120,12 @@
   /* ---- choix de la scène ---- */
   function playlist() {
     const sc = S.display.scenes, l = [];
-    ['live', 'standings', 'next', 'results', 'bracket', 'scorers', 'qr', 'sponsors', 'message'].forEach((k) => { if (sc[k]) l.push(k); });
+    ['live', 'standings', 'next', 'results', 'bracket', 'scorers', 'predictions', 'mvp', 'wall', 'menu', 'history', 'qr', 'sponsors', 'message'].forEach((k) => { if (sc[k]) l.push(k); });
     if (TP.stage(S) === 'done' && !l.includes('podium')) l.unshift('podium');
     return l;
   }
   function pick() {
+    if (S.shootout) { const r = sceneShoot(); if (r) return { name: 'shoot', r, label: 'Tirs au but' }; }
     if (S.phase === 'setup') return { name: 'qr', r: setupScene(), label: 'Bienvenue' };
     const d = S.display;
     if (d.mode === 'match') { const m = TP.match(S, d.pinMatch); if (m) return { name: 'match', r: { html: heroHTML(m) }, label: 'Match' }; }
@@ -123,7 +162,8 @@
       if (p.r.pages && sub + 1 < p.r.pages) sub++; else { sub = 0; idx++; }
     }
     draw();
-    timer = setTimeout(next, Math.max(4, d.sceneSec) * 1000);
+    const pp = $('#stage').dataset.k === 'sponsors' ? (S.display.sponsorSec || 6) : d.sceneSec;
+    timer = setTimeout(next, Math.max(2, pp) * 1000);
     void cur;
   }
   function refresh() { // état modifié : rafraîchit sans avancer
@@ -146,8 +186,9 @@
     if (!S.display.ticker) return;
     const an = UI.activeAnnouncements(S, now()).map((a) => `<b>📣</b>${esc(a.text)}`);
     const rs = TP.recent(S, 8).map((m) => `<b>${esc(m.stage === 'ko' ? '🏆' : '⚽')}</b>${esc(TP.sideName(S, m, 'a'))} ${TP.effScore(m, S)[0]}–${TP.effScore(m, S)[1]} ${esc(TP.sideName(S, m, 'b'))}`);
+    const fd = (S.feed || []).slice(0, 3).map((f) => `<b>💬</b>${esc(f.text)}`);
     const nx = TP.upcoming(S, 3).map((m) => `<b>⏭ ${TP.fmtT(m.t)}</b>${esc(TP.sideName(S, m, 'a'))} – ${esc(TP.sideName(S, m, 'b'))}`);
-    const txt = [...an, ...rs, ...nx].join('');
+    const txt = [...an, ...fd, ...rs, ...nx].join('');
     const key = txt;
     if (key === lastKey) return;
     lastKey = key;
@@ -166,8 +207,10 @@
   function handleEvent(ev) {
     if (!ev || ev.id === seenEvent) return;
     const first = seenEvent === null; seenEvent = ev.id;
-    if (first || PREVIEW || now() - ev.ts > 15000) return;
+    if (first || PREVIEW || now() - ev.ts > (ev.type === 'countdown' ? (ev.sec + 2) * 1000 : 15000)) return;
     if (ev.type === 'fx') return confetti();
+    if (ev.type === 'countdown') return countdown(ev);
+    if (ev.type === 'raffle') return raffle(ev);
     const d = S.display;
     if (!d.goalOverlay && ev.type !== 'flash' && ev.type !== 'announce') return;
     const color = ev.color || '#3b82f6';
@@ -184,15 +227,58 @@
     beep(ev.type);
   }
   let actx;
-  function beep(type) {
+  function tone(f, t0, dur, type, vol, f2) {
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = type || 'sine'; o.frequency.setValueAtTime(f, actx.currentTime + t0); if (f2) o.frequency.linearRampToValueAtTime(f2, actx.currentTime + t0 + dur);
+    o.connect(g); g.connect(actx.destination);
+    g.gain.setValueAtTime(0.0001, actx.currentTime + t0); g.gain.exponentialRampToValueAtTime(vol, actx.currentTime + t0 + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + t0 + dur);
+    o.start(actx.currentTime + t0); o.stop(actx.currentTime + t0 + dur + 0.05);
+  }
+  const JINGLES = {
+    horn: (v) => { tone(196, 0, 1.4, 'sawtooth', v * .5); tone(247, 0, 1.4, 'sawtooth', v * .4); tone(294, 0.02, 1.4, 'square', v * .2); },
+    whistle: (v) => { for (let i = 0; i < 6; i++) tone(2700 + (i % 2) * 250, i * 0.09, 0.08, 'sine', v * .5); tone(2800, 0.6, 0.6, 'sine', v * .5); },
+    beep: (v) => tone(880, 0, 0.25, 'sine', v * .6),
+    chime: (v) => { [659, 784, 988, 1319].forEach((f, i) => tone(f, i * 0.14, 0.5, 'triangle', v * .5)); },
+  };
+  function playSound(kind) { // kind : goal | end | start | count
+    const sd = S && S.display.sounds; if (!sd || !sd.on || PREVIEW) return;
+    const url = sd[kind + 'Url'];
     try {
+      if (url && /^https?:\/\//.test(url)) { const a = new Audio(url); a.volume = Math.max(0, Math.min(1, sd.vol)); a.play().catch(() => {}); return; }
       actx = actx || new (window.AudioContext || window.webkitAudioContext)();
-      if (actx.state === 'suspended') return;
-      const o = actx.createOscillator(), g = actx.createGain();
-      o.frequency.value = type === 'goal' ? 660 : 440; o.connect(g); g.connect(actx.destination);
-      g.gain.setValueAtTime(.15, actx.currentTime); g.gain.exponentialRampToValueAtTime(.001, actx.currentTime + .6);
-      o.start(); o.stop(actx.currentTime + .6);
+      if (actx.state === 'suspended') { showSoundHint(); return; }
+      const j = JINGLES[sd[kind]]; if (j) j(Math.max(0, Math.min(1, sd.vol)));
     } catch (e) { /* */ }
+  }
+  function showSoundHint() {
+    if ($('#sndh')) return;
+    const d = document.createElement('div'); d.id = 'sndh'; d.className = 'off'; d.textContent = '🔇 Cliquez sur l’écran pour activer le son'; document.body.appendChild(d);
+    document.addEventListener('click', () => d.remove(), { once: true });
+  }
+  const beep = (type) => playSound(type === 'goal' ? 'goal' : type === 'end' ? 'end' : type === 'start' ? 'start' : '');
+  function raffle(ev) {
+    const o = $('#ovl'), names = ev.names && ev.names.length ? ev.names : [ev.winner]; let i = 0;
+    o.style.setProperty('--oc', '#a855f7'); o.hidden = false;
+    const t0 = Date.now(), spin = setInterval(() => {
+      const el = Date.now() - t0;
+      if (el > 4500) { clearInterval(spin); o.innerHTML = `<div><div class="t2">🎉 Le gagnant est</div><div class="t1" style="font-size:8rem">${esc(ev.winner)}</div></div>`; confetti(220); playSound('goal'); clearTimeout(ovlTimer); ovlTimer = setTimeout(() => { o.hidden = true; }, 9000); return; }
+      o.innerHTML = `<div><div class="t2">🎲 Tirage au sort…</div><div class="t1" style="font-size:7rem">${esc(names[i++ % names.length])}</div></div>`; playSound('count');
+    }, 180);
+    clearTimeout(ovlTimer);
+  }
+  let cdI = null;
+  function countdown(ev) {
+    clearInterval(cdI);
+    const o = $('#ovl'); let last = -1;
+    const step = () => {
+      const rem = ev.sec - Math.floor((now() - ev.ts) / 1000);
+      if (rem === last) return; last = rem;
+      if (rem <= 0) { clearInterval(cdI); o.hidden = true; return; }
+      o.style.setProperty('--oc', '#f59e0b');
+      o.innerHTML = `<div><div class="t2">${esc(ev.title || 'Coup d’envoi dans')}</div><div class="t1" style="font-size:16rem">${rem}</div></div>`; o.hidden = false;
+      if (rem <= 5 || rem === ev.sec) playSound('count');
+    };
+    step(); cdI = setInterval(step, 250);
   }
   let parts = [], raf = 0;
   function confetti(n) {
@@ -222,8 +308,9 @@
     else refresh();
     handleEvent(S.event);
   }
+  loadSocial();
   net = UI.connect({
-    id: ID, role: PREVIEW ? 'preview' : 'display', onState,
+    id: ID, role: PREVIEW ? 'preview' : 'display', onState, onSocial: () => loadSocial(),
     onStatus: (s) => { if (s === 'off') { if (!offBadge) { offBadge = document.createElement('div'); offBadge.className = 'off'; offBadge.textContent = 'Reconnexion…'; document.body.appendChild(offBadge); } } else if (offBadge) { offBadge.remove(); offBadge = null; } },
     onGone: () => { document.body.innerHTML = '<div class="empty" style="padding-top:30vh"><b>🛑</b>Tournoi introuvable ou supprimé</div>'; },
   });
