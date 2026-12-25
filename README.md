@@ -192,3 +192,7 @@ La **durée d'un match** est celle du programme (Paramètres → Planning) et el
 - Session de 30 jours par cookie (HttpOnly, SameSite Lax, Secure derrière HTTPS), bouton « Se déconnecter » et « Mot de passe » (changement, option 2). 10 essais / 15 min / IP.
 - Créer un tournoi (`/api/create`, `/api/event`, `/api/import`) est refusé sans session organisateur. Exception : dupliquer ou restaurer une sauvegarde depuis l'écran d'un tournoi existant (jeton animateur / co-animateur).
 - Les tournois déjà créés ne changent pas : leurs liens et codes fonctionnent comme avant.
+
+## v9.10 — Nouvel écran de connexion + test de la sauvegarde GitHub
+- Accueil : vraie page de connexion (logo, champs avec icônes, œil pour voir le mot de passe, alerte majuscules, message d'erreur avec secousse, chargement). Deux raccourcis pour ceux qui ne sont pas organisateurs : « J'ai un code » et « Suivre en direct ».
+- Une fois connecté : carte **💾 Sauvegarde GitHub** (état, dernier envoi, nombre d'envois, lien vers le dépôt, rafraîchie toutes les 30 s) et bouton **🧪 Tester maintenant** qui vérifie, étape par étape : variables Render → jeton et dépôt → dépôt privé → écriture d'un fichier-témoin `sauvegardes/_test-connexion.txt` → envoi de tous les tournois → relecture sur GitHub. En cas d'échec, le message dit quoi corriger (jeton expiré, permission Contents manquante, dépôt public, branche absente…).

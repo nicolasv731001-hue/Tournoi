@@ -359,6 +359,43 @@ async function api(req, res, u) {
     if (!orgaKey() || !orgaCheck(b.user, b.pass)) { await new Promise((r) => setTimeout(r, 600)); return json(res, { error: 'Identifiant ou mot de passe incorrect.' }, 401); }
     orgaSetCookie(req, res, true); return json(res, { ok: true, user: orgaUser() });
   }
+  if (p === '/api/orga/backup') { // état de la sauvegarde GitHub + test réel (écriture d'un fichier-témoin, envoi de tout, relecture)
+    if (!orgaSession(req)) return json(res, { error: 'Connectez-vous d’abord.' }, 401);
+    const link = BK.on ? 'https://github.com/' + BK.repo + '/tree/' + encodeURIComponent(BK.branch) + '/' + BK.dir : '';
+    const base = { configured: BK.on, repo: BK.on ? BK.repo : '', branch: BK.branch, dir: BK.dir, link, last: BK.last, err: BK.err, pending: BK.dirty.size + BK.del.size, sent: BK.sent, tournaments: T.size, hasRepo: !!BK.repo, hasToken: !!BK.token };
+    if (method === 'GET') return json(res, base);
+    if (method !== 'POST') return json(res, { error: 'méthode' }, 405);
+    if (limited(req, 'bktest', 12, 600e3)) return json(res, { error: 'Trop de tests, patientez quelques minutes.' }, 429);
+    const steps = [], ok = (t, d) => steps.push({ ok: true, t, d: d || '' }), ko = (t, d) => { steps.push({ ok: false, t, d: d || '' }); return json(res, Object.assign(base, { steps, success: false })); };
+    if (!BK.repo || !BK.token) return ko('Variables Render', 'BACKUP_GITHUB_REPO et BACKUP_GITHUB_TOKEN ne sont pas toutes les deux renseignées' + (BK.repo ? '' : ' (dépôt manquant)') + (BK.token ? '' : ' (jeton manquant)') + '.');
+    if (!BK.on) return ko('Nom du dépôt', 'BACKUP_GITHUB_REPO doit être de la forme compte/depot (ici : « ' + BK.repo + ' »).');
+    ok('Variables Render', 'dépôt ' + BK.repo + ', branche ' + BK.branch);
+    try {
+      const r = await ghReq('GET', '/repos/' + BK.repo);
+      if (r.status === 401) return ko('Jeton GitHub', 'Jeton refusé ou expiré : recréez-le (compte GitHub n° 2) et remplacez BACKUP_GITHUB_TOKEN.');
+      if (r.status === 404 || !r.body) return ko('Dépôt GitHub', 'Dépôt introuvable avec ce jeton : vérifiez le nom exact (compte/depot) et que le jeton a bien accès à CE dépôt (Repository access).');
+      if (r.status !== 200) return ko('Dépôt GitHub', 'GitHub a répondu ' + r.status + '.');
+      ok('Jeton et dépôt', 'accès au dépôt confirmé');
+      if (r.body.private !== true) return ko('Dépôt privé', 'Le dépôt est PUBLIC : passez-le en privé (Settings → Danger zone → Change visibility). Les clés d’accès des tournois y sont enregistrées, aucun envoi tant qu’il est public.');
+      ok('Dépôt privé', 'oui');
+      BK.priv = true; BK.privAt = Date.now();
+      const stamp = new Date().toISOString(), file = '_test-connexion.txt', pth = bkPath(file);
+      const g = await ghReq('GET', pth + '?ref=' + encodeURIComponent(BK.branch));
+      if (g.status === 404 && g.body && /branch/i.test(String(g.body.message || ''))) return ko('Branche', 'La branche « ' + BK.branch + ' » n’existe pas : ajoutez un fichier README au dépôt, ou changez BACKUP_BRANCH.');
+      const w = await ghReq('PUT', pth, Object.assign({ message: 'Test de connexion Tournoi Pro', content: Buffer.from('Test de connexion Tournoi Pro : ' + stamp + '\n').toString('base64'), branch: BK.branch }, g.status === 200 && g.body ? { sha: g.body.sha } : {}));
+      if (w.status === 403 || w.status === 404) return ko('Écriture', 'Écriture refusée (' + w.status + ') : le jeton doit avoir la permission « Contents : Read and write » sur ce dépôt' + (w.status === 404 ? ', et la branche « ' + BK.branch + ' » doit exister' : '') + '.');
+      if (w.status !== 200 && w.status !== 201) return ko('Écriture', 'GitHub a répondu ' + w.status + (w.body && w.body.message ? ' : ' + w.body.message : '') + '.');
+      ok('Écriture d’un fichier-témoin', BK.dir + '/' + file);
+      for (const f of fs.readdirSync(DATA_DIR)) bkMark(f);
+      for (const x of T.values()) save(x, true);
+      await bkFlush();
+      if (BK.err) return ko('Envoi des tournois', BK.err);
+      ok('Envoi des tournois', T.size + ' tournoi(s) sur le serveur');
+      const files = await bkList(); BK.sha.clear(); files.forEach((x) => BK.sha.set(x.name, x.sha)); BK.listed = true;
+      ok('Relecture sur GitHub', files.length + ' fichier(s) de sauvegarde présent(s) dans le dépôt');
+      return json(res, Object.assign(base, { steps, success: true, remoteFiles: files.length, last: BK.last, sent: BK.sent, pending: BK.dirty.size + BK.del.size, testUrl: w.body && w.body.content ? w.body.content.html_url : link }));
+    } catch (e) { return ko('Connexion à GitHub', 'Impossible de joindre GitHub : ' + (e.message || e)); }
+  }
   if (p === '/api/orga/logout' && method === 'POST') { orgaSetCookie(req, res, false); return json(res, { ok: true }); }
   if (p === '/api/orga/password' && method === 'POST') {
     if (!orgaSession(req)) return json(res, { error: 'Connectez-vous d’abord.' }, 401);

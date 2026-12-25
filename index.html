@@ -26,6 +26,43 @@
   .mine { display: flex; align-items: center; gap: .8em; padding: .7em .9em; border: 1px solid var(--line); border-radius: 10px; background: #0c1428; margin-bottom: .5em; }
   .mine .t { flex: 1; min-width: 0; }
   .mine .t b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* écran de connexion */
+  .screens { display: none; }
+  body.lg .hero, body.lg .wrap > footer { display: none; }
+  body.lg .wrap { max-width: 520px; padding-top: 0; display: flex; flex-direction: column; justify-content: center; min-height: 100vh; }
+  .lgs { padding: 4em 0 1.5em; animation: lgin .5s ease both; }
+  @keyframes lgin { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+  .lgs-card { position: relative; background: linear-gradient(180deg, #17234a, #111a35); border: 1px solid #2c3f6e; border-radius: 22px; padding: 2em 1.6em 1.5em; box-shadow: 0 25px 70px #0009, 0 0 0 1px #3b82f61a inset, 0 0 90px #3b82f622; }
+  .lgs-logo { width: 74px; height: 74px; margin: -70px auto 16px; border-radius: 22px; display: grid; place-items: center; font-size: 2.6rem; background: linear-gradient(135deg, #3b82f6, #1d4ed8); box-shadow: 0 10px 30px #1d4ed8aa; }
+  .lgs-card h1 { text-align: center; font-size: 2.1rem; text-transform: uppercase; letter-spacing: .04em; background: linear-gradient(90deg, #fff, #93c5fd); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .lgs-sub { text-align: center; color: var(--mut); margin: .3em 0 1.3em; font-size: .95rem; }
+  .lgs-card h2 { text-align: center; font-size: 1.15rem; margin: 0 0 .15em; font-weight: 700; }
+  .lgf { position: relative; margin-bottom: .8em; }
+  .lgf > i { position: absolute; left: .9em; top: 50%; transform: translateY(-50%); font-style: normal; opacity: .7; pointer-events: none; }
+  .lgf input { width: 100%; padding: .85em 3em .85em 2.6em; font-size: 1.05rem; border-radius: 12px; background: #0a1228; border: 1.5px solid #2a3b66; }
+  .lgf input:focus { border-color: var(--acc); }
+  .lgf .eye { position: absolute; right: .35em; top: 50%; transform: translateY(-50%); background: none; border: 0; font-size: 1.15rem; padding: .35em .5em; cursor: pointer; opacity: .75; min-height: 0; }
+  .lgf label { display: block; font-size: .78rem; font-weight: 700; color: var(--mut); text-transform: uppercase; letter-spacing: .06em; margin: 0 0 .3em .2em; }
+  .lgf .wrapi { position: relative; }
+  .lgf .wrapi > i { position: absolute; left: .9em; top: 50%; transform: translateY(-50%); font-style: normal; opacity: .7; pointer-events: none; }
+  #olGo { font-size: 1.1rem; padding: .9em; border-radius: 12px; background: linear-gradient(180deg, #4b8ff8, #2563eb); box-shadow: 0 8px 22px #2563eb66; }
+  #olGo[disabled] { opacity: .7; }
+  #olGo .spin { display: inline-block; width: 1em; height: 1em; border: 2px solid #fff8; border-top-color: #fff; border-radius: 50%; animation: sp .7s linear infinite; vertical-align: -.15em; margin-right: .5em; }
+  @keyframes sp { to { transform: rotate(360deg); } }
+  .lgs-card.shake { animation: shk .4s; } @keyframes shk { 20%, 60% { transform: translateX(-7px); } 40%, 80% { transform: translateX(7px); } }
+  .lgs-warn { color: #fbbf24; font-size: .85rem; margin: -.3em 0 .7em .2em; }
+  .lgs-sep { display: flex; align-items: center; gap: .8em; color: var(--mut); font-size: .8rem; margin: 1.3em 0 .9em; } .lgs-sep::before, .lgs-sep::after { content: ''; flex: 1; border-top: 1px solid #26365e; }
+  .lgs-alt { display: grid; grid-template-columns: 1fr 1fr; gap: .6em; }
+  .lgs-alt button { background: #0c1531; border: 1px solid #2a3b66; border-radius: 12px; padding: .75em .6em; color: var(--tx); font-weight: 600; font-size: .88rem; cursor: pointer; line-height: 1.25; }
+  .lgs-alt button:hover { border-color: var(--acc); background: #14234a; }
+  .lgs-alt button small { display: block; color: var(--mut); font-weight: 400; font-size: .74rem; margin-top: .15em; }
+  .lgs-chips { text-align: center; color: var(--mut); font-size: .85rem; margin-top: 1.3em; line-height: 1.9; } .lgs-chips span { white-space: nowrap; margin: 0 .5em; }
+  @media (max-width: 420px) { .lgs-alt { grid-template-columns: 1fr; } .lgs-card { padding: 2em 1.1em 1.3em; } }
+  /* sauvegarde */
+  .bkrow { display: flex; gap: .6em; align-items: flex-start; padding: .35em 0; border-top: 1px solid var(--line); font-size: .92rem; } .bkrow:first-child { border-top: 0; }
+  .bkrow b { flex: 0 0 1.4em; } .bkrow small { display: block; color: var(--mut); }
+  .bkrow.bad small { color: #fca5a5; }
   footer { text-align: center; color: var(--mut); font-size: .85rem; margin-top: 3em; }
 </style>
 </head>
@@ -42,20 +79,38 @@
     <div class="screen"><b>📱</b><h3>Spectateurs</h3><p>Un QR code à scanner : résultats, classement, planning et alertes sur « mon équipe », en direct.</p></div>
   </div>
 
-  <div class="card" id="orgaLogin" hidden>
-    <h3 id="olTitle">🔐 Espace organisateur</h3>
-    <p class="mut" id="olHint" style="margin:.2rem 0 .8rem">Connectez-vous pour créer et piloter vos tournois.</p>
-    <form id="olForm" autocomplete="on">
-      <div class="fld"><label class="f" for="olUser">Identifiant</label><input type="text" id="olUser" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40"></div>
-      <div class="fld" style="margin-top:.5em"><label class="f" for="olPass">Mot de passe</label><input type="password" id="olPass" name="password" autocomplete="current-password" maxlength="200"></div>
-      <div class="fld" id="olPass2w" style="margin-top:.5em" hidden><label class="f" for="olPass2">Confirmer le mot de passe</label><input type="password" id="olPass2" autocomplete="new-password" maxlength="200"></div>
-      <div id="olErr" class="chip bad" hidden style="margin:.6em 0"></div>
-      <button class="btn pri lg block" id="olGo" type="submit" style="margin-top:.7em">Se connecter →</button>
-    </form>
+  <div id="orgaLogin" class="lgs" hidden>
+    <div class="lgs-card" id="lgCard">
+      <div class="lgs-logo">🏆</div>
+      <h1>Tournoi Pro</h1>
+      <p class="lgs-sub" id="olHint">Connectez-vous pour créer et piloter vos tournois.</p>
+      <h2 id="olTitle" hidden></h2>
+      <form id="olForm" autocomplete="on">
+        <div class="lgf"><label for="olUser">Identifiant</label><div class="wrapi"><i>👤</i><input type="text" id="olUser" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" placeholder="Votre identifiant"></div></div>
+        <div class="lgf"><label for="olPass">Mot de passe</label><div class="wrapi"><i>🔒</i><input type="password" id="olPass" name="password" autocomplete="current-password" maxlength="200" placeholder="Votre mot de passe"><button type="button" class="eye" id="olEye" aria-label="Afficher le mot de passe" title="Afficher / masquer">👁</button></div></div>
+        <div class="lgf" id="olPass2w" hidden><label for="olPass2">Confirmer le mot de passe</label><div class="wrapi"><i>🔒</i><input type="password" id="olPass2" autocomplete="new-password" maxlength="200" placeholder="Retapez le mot de passe"></div></div>
+        <div class="lgs-warn" id="olCaps" hidden>⇪ Verrouillage majuscules activé</div>
+        <div id="olErr" class="chip bad" hidden style="margin:.2em 0 .6em;white-space:normal"></div>
+        <button class="btn pri lg block" id="olGo" type="submit">Se connecter →</button>
+      </form>
+      <div class="lgs-sep"><span>Vous n’êtes pas l’organisateur ?</span></div>
+      <div class="lgs-alt">
+        <button type="button" id="goCode">🔑 J’ai un code<small>arbitre, capitaine, co-animateur</small></button>
+        <button type="button" id="goSpec">📱 Suivre en direct<small>résultats et classements</small></button>
+      </div>
+    </div>
+    <div class="lgs-chips"><span>🎛️ Écran animateur</span><span>📺 Affichage projeté</span><span>📱 Spectateurs par QR code</span></div>
   </div>
 
   <div id="orgaArea" hidden>
   <div class="row" style="justify-content:space-between;align-items:center;margin:.2rem 0 .6rem"><span class="chip ok" id="olWho"></span><span class="row"><button class="btn sm ghost" id="olPwd">🔑 Mot de passe</button><button class="btn sm ghost" id="olOut">⎋ Se déconnecter</button></span></div>
+  <div class="card" id="bkCard">
+    <div class="row" style="justify-content:space-between;align-items:center"><h3>💾 Sauvegarde GitHub</h3><span class="chip" id="bkChip">…</span></div>
+    <div id="bkInfo" class="mut" style="margin:.3em 0 .6em;font-size:.92rem"></div>
+    <div id="bkSteps"></div>
+    <div class="row" style="margin-top:.6em"><button class="btn pri" id="bkTest">🧪 Tester maintenant</button><a class="btn" id="bkLink" target="_blank" rel="noopener" hidden>Ouvrir le dépôt ↗</a></div>
+  </div>
+
   <div class="card" id="mineCard" hidden>
     <h3>Mes tournois sur cet appareil</h3>
     <div id="mine"></div>
@@ -85,11 +140,14 @@
 
   </div>
 
+  <div id="extra" hidden>
   <div class="card" id="relogCard"><h3>🔑 J’ai un code (arbitre, capitaine, co-animateur…)</h3><p class="mut" style="margin:.2rem 0 .8rem">Vous avez perdu votre lien ou changé de téléphone ? Organisateur, co-animateur, arbitre ou capitaine : saisissez votre code personnel.</p><div id="relogBox"></div></div>
 
   <div class="card">
     <h3>Je suis spectateur</h3>
     <div class="row nw"><input type="text" id="code" placeholder="Code du tournoi (ex : k7m2qa)" maxlength="12" style="max-width:20em"><button class="btn" id="join">Suivre en direct</button></div>
+  </div>
+
   </div>
 
   <footer>Tournoi Pro · gratuit, sans publicité · aucun compte pour le public · vos données sont enregistrées sur le serveur de l’organisateur</footer>
@@ -166,30 +224,71 @@
   const show = (id, on) => { $(id).hidden = !on; };
   function orgaUI(st) {
     const ok = !!st.ok; orgaMode = st.mode;
-    show('orgaLogin', !ok); show('orgaArea', ok);
+    document.body.classList.toggle('lg', !ok);
+    show('orgaLogin', !ok); show('orgaArea', ok); show('extra', ok);
     $('olWho').textContent = ok ? '👤 ' + st.user : '';
     $('olPwd').hidden = !!st.env;
-    if (!ok) {
-      const setup = st.mode === 'setup';
-      $('olTitle').textContent = setup ? '🔐 Créer votre compte organisateur' : '🔐 Espace organisateur';
-      $('olHint').textContent = setup ? 'Première utilisation : choisissez un identifiant et un mot de passe (8 caractères minimum). Vous en aurez besoin pour créer des tournois.' : 'Connectez-vous pour créer et piloter vos tournois.';
-      show('olPass2w', setup); $('olGo').textContent = setup ? 'Créer mon compte →' : 'Se connecter →';
-      $('olPass').autocomplete = setup ? 'new-password' : 'current-password';
+    if (ok) { bkLoad(); return; }
+    clearInterval(bkTimer);
+    const setup = st.mode === 'setup';
+    $('olTitle').hidden = !setup; $('olTitle').textContent = 'Créer votre compte organisateur';
+    $('olHint').textContent = setup ? 'Première utilisation : choisissez un identifiant et un mot de passe (8 caractères minimum).' : 'Connectez-vous pour créer et piloter vos tournois.';
+    show('olPass2w', setup); $('olGo').textContent = setup ? 'Créer mon compte →' : 'Se connecter →';
+    $('olPass').autocomplete = setup ? 'new-password' : 'current-password';
+    if (setup) $('olPass').placeholder = 'Au moins 8 caractères';
+    setTimeout(() => { try { $('olUser').focus(); } catch (e) { /* */ } }, 80);
+  }
+  // sauvegarde GitHub
+  let bkTimer = 0;
+  const ago = (ts) => { const s = Math.max(0, Math.round((Date.now() - ts) / 1000)); return s < 60 ? 'il y a ' + s + ' s' : s < 3600 ? 'il y a ' + Math.round(s / 60) + ' min' : s < 86400 ? 'il y a ' + Math.round(s / 3600) + ' h' : 'le ' + new Date(ts).toLocaleDateString('fr-FR'); };
+  function bkDraw(d) {
+    const chip = $('bkChip'), info = $('bkInfo');
+    $('bkLink').hidden = !d.configured; if (d.configured) $('bkLink').href = d.link;
+    if (!d.configured) {
+      chip.className = 'chip warn'; chip.textContent = '⚠ Non configurée';
+      info.innerHTML = 'Sur Render (Environment), ajoutez <b>BACKUP_GITHUB_REPO</b> (compte/depot, dépôt <b>privé</b>) et <b>BACKUP_GITHUB_TOKEN</b>. Sans cela, vos tournois sont perdus à chaque redémarrage du serveur gratuit.' + (d.hasRepo || d.hasToken ? '<br><b>Une seule des deux est renseignée.</b>' : '');
+    } else if (d.err) {
+      chip.className = 'chip bad'; chip.textContent = '✖ Erreur'; info.innerHTML = 'Dépôt <b>' + esc(d.repo) + '</b> — ' + esc(d.err);
+    } else if (d.last) {
+      chip.className = 'chip ok'; chip.textContent = '✔ Dernier envoi ' + ago(d.last);
+      info.innerHTML = 'Dépôt <b>' + esc(d.repo) + '</b> · dossier <b>' + esc(d.dir) + '</b> · ' + d.sent + ' envoi(s) depuis le démarrage' + (d.pending ? ' · ' + d.pending + ' en attente' : '');
+    } else {
+      chip.className = 'chip'; chip.textContent = d.tournaments ? 'Aucun envoi pour l’instant' : 'Prête';
+      info.innerHTML = 'Dépôt <b>' + esc(d.repo) + '</b> · dossier <b>' + esc(d.dir) + '</b>. ' + (d.tournaments ? 'Cliquez sur « Tester maintenant » pour vérifier.' : 'Les tournois seront envoyés dès leur création.');
     }
   }
+  async function bkLoad() {
+    try { const r = await fetch('/api/orga/backup', { cache: 'no-store' }); if (r.ok) bkDraw(await r.json()); } catch (e) { /* */ }
+    clearInterval(bkTimer); bkTimer = setInterval(() => { if (!document.hidden && !$('orgaArea').hidden) bkLoad(); }, 30000);
+  }
+  $('bkTest').onclick = async () => {
+    const b = $('bkTest'); b.disabled = true; b.textContent = '⏳ Test en cours…'; $('bkSteps').innerHTML = '';
+    try {
+      const r = await fetch('/api/orga/backup', { method: 'POST' }); const d = await r.json();
+      if (!r.ok && !d.steps) throw new Error(d.error || 'erreur');
+      $('bkSteps').innerHTML = (d.steps || []).map((s) => `<div class="bkrow ${s.ok ? '' : 'bad'}"><b>${s.ok ? '✅' : '❌'}</b><div>${esc(s.t)}<small>${esc(s.d)}</small></div></div>`).join('') +
+        (d.success ? `<div class="chip ok" style="margin-top:.5em;white-space:normal">Tout fonctionne : ${d.remoteFiles} fichier(s) visible(s) sur GitHub. <a href="${esc(d.link)}" target="_blank" rel="noopener">Ouvrir le dépôt ↗</a></div>` : '');
+      bkDraw(d);
+    } catch (e) { $('bkSteps').innerHTML = '<div class="bkrow bad"><b>❌</b><div>Test impossible<small>' + esc(e.message) + '</small></div></div>'; }
+    b.disabled = false; b.textContent = '🧪 Tester maintenant';
+  };
+  $('olEye').onclick = () => { const i = $('olPass'), s = i.type === 'password'; i.type = s ? 'text' : 'password'; if ($('olPass2')) $('olPass2').type = i.type; $('olEye').textContent = s ? '🙈' : '👁'; };
+  ['olPass', 'olPass2'].forEach((id) => $(id).addEventListener('keyup', (e) => { $('olCaps').hidden = !(e.getModifierState && e.getModifierState('CapsLock')); }));
+  $('goCode').onclick = () => { show('extra', true); document.body.classList.remove('lg'); $('orgaLogin').hidden = false; $('relogCard').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  $('goSpec').onclick = () => { show('extra', true); document.body.classList.remove('lg'); $('code').scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => $('code').focus(), 400); };
   async function orgaLoad() { try { orgaUI(await (await fetch('/api/orga', { cache: 'no-store' })).json()); } catch (e) { orgaUI({ ok: false, mode: 'login' }); } }
   $('olForm').addEventListener('submit', async (e) => {
     e.preventDefault(); $('olErr').hidden = true;
     const user = $('olUser').value.trim(), pass = $('olPass').value;
     if (orgaMode === 'setup' && pass !== $('olPass2').value) { $('olErr').textContent = 'Les deux mots de passe sont différents.'; $('olErr').hidden = false; return; }
-    $('olGo').disabled = true;
+    $('olGo').disabled = true; const lbl = $('olGo').textContent; $('olGo').innerHTML = '<span class="spin"></span>' + (orgaMode === 'setup' ? 'Création…' : 'Connexion…');
     try {
       const r = await fetch(orgaMode === 'setup' ? '/api/orga/setup' : '/api/orga/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user, pass }) });
       const d = await r.json(); if (!r.ok) throw new Error(d.error || 'erreur');
       $('olPass').value = ''; $('olPass2').value = ''; await orgaLoad();
       const c = $('create'); if (c) c.scrollIntoView({ block: 'center' });
-    } catch (er) { $('olErr').textContent = er.message; $('olErr').hidden = false; }
-    $('olGo').disabled = false;
+    } catch (er) { $('olErr').textContent = er.message; $('olErr').hidden = false; const c = $('lgCard'); c.classList.remove('shake'); void c.offsetWidth; c.classList.add('shake'); $('olPass').select(); }
+    $('olGo').disabled = false; $('olGo').textContent = lbl;
   });
   $('olOut').onclick = async () => { await fetch('/api/orga/logout', { method: 'POST' }); orgaLoad(); window.scrollTo(0, 0); };
   $('olPwd').onclick = async () => {
