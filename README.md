@@ -81,3 +81,85 @@ Limites : sur l'offre gratuite de Render le disque est effacé au redémarrage (
 | Palmarès en PDF ou image PNG | Partage → Palmarès (`/p/CODE?m=history`) |
 
 Alertes push : les clés sont générées au premier démarrage (fichier `vapid.json` dans le dossier de données). Sur Render gratuit elles sont effacées au redémarrage : les spectateurs doivent alors réactiver les alertes. Sur iPhone, l'appli doit d'abord être installée sur l'écran d'accueil.
+
+## Nouveautés v6
+
+| Fonction | Où |
+|---|---|
+| Événement par catégories (U9, U10, U11…) : un tournoi par catégorie, page commune `/e/CODE`, **un QR code par catégorie** | Accueil → « Événement par catégories » |
+| QR codes **arbitres** et **co‑animateurs** (planche imprimable, une page par personne) | Écran de contrôle → Partage → « QR arbitres & co‑animateurs », ou page événement |
+| Plusieurs terrains : matchs en direct regroupés **par terrain** (écran projeté, onglet Direct spectateur, hub événement) | Automatique si 2 terrains ou plus |
+| Équipe favorite : fenêtre de choix à la première visite (une ou plusieurs équipes) | Page spectateur |
+
+Limite : les catégories d’un même événement sont planifiées indépendamment (pas de détection de conflit si elles partagent un terrain).
+
+## Nouveautés v7
+
+| Fonction | Où |
+|---|---|
+| **Mode simple** (par défaut) : n'affiche que l'essentiel ; bascule en « avancé » en un clic | Paramètres |
+| **Programme automatique** : heure de début, durée d'un match, pause entre matchs, **pause de midi** ; heure de fin calculée ; bouton « Recalculer » | Paramètres → Planning |
+| **Planning visuel** glisser‑déposer (ou toucher un match puis une case), conflits en rouge | Onglet Planning |
+| **Score par sets** (volley, tennis, ping‑pong) côté animateur et arbitre | Match → ✎, page arbitre |
+| **Arrivée des équipes** (check‑in) | Onglet Équipes |
+| **Import** d'équipes par fichier .csv/.txt ou par photo (reconnaissance de texte, à relire) | Onglet Équipes |
+| **Réglages communs** à toutes les catégories (terrains, horaires, midi, thème, partenaires) | Page événement |
+| **Partenaires** : liste avec logos envoyés depuis l'appareil, ordre, **bandeau défilant** sur l'écran et sur le téléphone des spectateurs | Affichage |
+| **Langues** français / anglais / espagnol (spectateurs, arbitres, inscription, accueil) | Bouton 🌐 en bas à droite |
+
+## Nouveautés v8
+
+| Fonction | Où |
+|---|---|
+| **« Préparez-vous »** : prévient les équipes du prochain match X minutes avant la fin du match en cours (réglable, activable) — écran, téléphones, tableau de terrain, notification même écran éteint | Paramètres → Planning |
+| **Retard automatique** : un match démarre en retard → les matchs suivants du terrain se décalent | Paramètres → Planning |
+| **Image à l'écran** (carte de la buvette…) : envoi plein écran + onglet Buvette | Affichage |
+| **Clôture du tournoi** : ferme tous les accès, podium à l'écran, archivage au palmarès, réouverture possible | Partage |
+| **Compte rendu PDF** : classements, meilleur buteur, meilleur gardien (ajouter « (G) » au nom), fair-play, statistiques, résultats | Impression → Compte rendu |
+
+
+## Nouveautés v9 (audit)
+
+| Domaine | Ce qui change |
+|---|---|
+| Vitesse | Fichiers compressés (gzip) + ETag : `control.js` 119 Ko → 36 Ko, page spectateur ≈ 45 Ko. |
+| Hors ligne | Générateur de QR code intégré (`qr.js`, plus de dépendance cdnjs) ; plus de polices Google (polices système). |
+| Écran projeté | Rien n'est masqué : le contenu s'adapte (échelle automatique), QR code agrandi dans un pied de page dédié, bandeau défilant continu, écran de veille (heure, prochain match, fin prévue). |
+| Téléphone | Onglets avec fondu + défilement vers l'onglet actif, sélecteur de langue dans l'en-tête. |
+| Accessibilité | Contour de focus visible, « réduire les animations », libellés automatiques pour lecteurs d'écran. |
+| Données | Sauvegarde locale automatique (3 versions), export complet (clés, inscriptions, journal), import = nouveau tournoi, journal des modifications de score (qui, quand). |
+| Prévision | « Fin prévue ≈ hh:mm · retard x min » sur l'écran animateur, la page spectateur et l'écran de veille. |
+
+
+## Sauvegarde sur un autre GitHub (facultatif)
+
+Le disque gratuit de Render est effacé à chaque redémarrage. Pour ne rien perdre, le serveur peut s'envoyer lui-même dans un **dépôt GitHub privé** (différent de celui du code) :
+
+1. Créez un dépôt **privé** vide (ex. `moncompte/tournoi-sauvegardes`). Les fichiers contiennent les clés d'accès : le serveur **refuse d'écrire dans un dépôt public**.
+2. GitHub → Settings → Developer settings → *Fine-grained tokens* → un jeton limité à ce seul dépôt, droit **Contents : Read and write**.
+3. Render → votre service → Environment : `BACKUP_GITHUB_REPO` = `moncompte/tournoi-sauvegardes` et `BACKUP_GITHUB_TOKEN` = le jeton.
+4. Facultatif : `BACKUP_BRANCH` (main), `BACKUP_DIR` (sauvegardes), `BACKUP_MIN_SEC` (20 : délai minimum entre deux envois).
+
+Envoi **après chaque saisie** (les saisies rapprochées sont regroupées : au plus un envoi toutes les 20 s, car GitHub limite à environ 500 envois par heure), à l'arrêt du serveur, et toutes les 5 min par sécurité. Au démarrage, si le disque est vide, tout est remis en place depuis le dépôt. Bouton « Sauvegarder maintenant » et état dans l'onglet Données.
+
+## Arbitres (v9)
+
+Partage → « Affectation des arbitres » : importez une liste (un nom par ligne, `Nom ; terrain` possible, collage depuis Excel) — un accès personnel est créé pour chacun —, puis répartissez les matchs équitablement sans chevauchement, ou faites arbitrer les équipes entre elles (jamais sur leur propre match). Le nom de l'arbitre apparaît sur les cartes, les tableaux de terrain, les feuilles de match ; l'arbitre voit « ⭐ à vous » ; le capitaine voit les matchs que son équipe arbitre. Modifiable match par match (fenêtre du match).
+
+
+## Reconnexion rapide (v9.2)
+
+Chaque personne a un **code court** : animateur (8 caractères, onglet Partage → « Reconnexion rapide »), co-animateur / arbitre / capitaine (5 caractères, affichés dans l'onglet Partage et imprimés sur les fiches d'accès). Si le lien est perdu ou le téléphone changé : page d'accueil → « Se reconnecter », ou bouton « Me reconnecter » en bas de la page du tournoi, ou directement sur la page d'arbitre / de capitaine / de contrôle. Essais limités (12 par 10 min et par appareil) ; l'appareil se souvient ensuite de la connexion.
+
+
+## v9.3 — Téléphone, langues, arbitres
+
+**Gratuit.** Tournoi Pro est gratuit, sans compte ni publicité : aucune fonction n'est bloquée derrière un paiement. Seul l'hébergement (Render, GitHub) reste à votre charge.
+
+- **Téléphone** : plus aucun débordement horizontal (boutons, tableaux), boutons et champs d'au moins 40 px sur toutes les pages mobiles.
+- **Langues** : fin du mélange français / anglais / espagnol sur les pages arbitre, capitaine, spectateur et accueil.
+- **Arbitres** :
+  - disponibilités par arbitre (`Marie ; 1 ; 9h-12h, 14h-17h`), respectées par la répartition automatique ;
+  - bouton 🕒 pour modifier les disponibilités et le terrain d'un arbitre ;
+  - **tableau de glisser-déposer** (Partage → Affecter par glisser-déposer) : on glisse un arbitre ou une équipe sur un match, ou on touche le nom puis le match ; les conflits sont signalés (indisponible, autre terrain, déjà pris à la même heure, joue ce match) ;
+  - équipes arbitres à tour de rôle : charge égale, jamais sur son propre match, jamais pendant qu'elle joue (résumé de la rotation affiché).

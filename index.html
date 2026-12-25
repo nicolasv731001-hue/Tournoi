@@ -42,6 +42,8 @@
     <div class="screen"><b>📱</b><h3>Spectateurs</h3><p>Un QR code à scanner : résultats, classement, planning et alertes sur « mon équipe », en direct.</p></div>
   </div>
 
+  <div class="card" id="relogCard"><h3>🔑 Se reconnecter à un tournoi</h3><p class="mut" style="margin:.2rem 0 .8rem">Vous avez perdu votre lien ou changé de téléphone ? Organisateur, co-animateur, arbitre ou capitaine : saisissez votre code personnel.</p><div id="relogBox"></div></div>
+
   <div class="card" id="mineCard" hidden>
     <h3>Mes tournois sur cet appareil</h3>
     <div id="mine"></div>
@@ -62,14 +64,23 @@
   </div>
 
   <div class="card">
+    <h3>Événement par catégories (U9, U10, U11…)</h3>
+    <p class="mut" style="margin:.2em 0 .6em;font-size:.88rem">Un tournoi par catégorie, une page commune et un QR code pour chaque catégorie.</p>
+    <input type="text" id="evName" placeholder="Nom de l’événement (ex : Tournoi du FC Exemple)" maxlength="60">
+    <input type="text" id="evCats" value="U9, U10, U11" placeholder="Catégories séparées par des virgules" style="margin-top:.4em">
+    <button class="btn block" id="evCreate" style="margin-top:.6em">Créer l’événement →</button>
+  </div>
+
+  <div class="card">
     <h3>Je suis spectateur</h3>
     <div class="row nw"><input type="text" id="code" placeholder="Code du tournoi (ex : k7m2qa)" maxlength="12" style="max-width:20em"><button class="btn" id="join">Suivre en direct</button></div>
   </div>
 
-  <footer>Tournoi Pro · vos données sont enregistrées sur le serveur de l’organisateur</footer>
+  <footer>Tournoi Pro · gratuit, sans compte ni publicité · vos données sont enregistrées sur le serveur de l’organisateur</footer>
 </div>
 
 <script src="/engine.js"></script>
+<script src="/ui.js"></script>
 <script>
 (function () {
   const $ = (id) => document.getElementById(id);
@@ -116,10 +127,29 @@
       location.href = `/c/${d.id}#k=${d.token}`;
     } catch (e) { $('err').textContent = 'Création impossible : ' + e.message; $('err').hidden = false; $('create').disabled = false; }
   };
+
+  $('evCreate').onclick = async () => {
+    const name = $('evName').value.trim() || 'Mon événement';
+    const labels = $('evCats').value.split(',').map((x) => x.trim()).filter(Boolean).slice(0, 12);
+    if (!labels.length) return;
+    const states = labels.map((label) => { const st = TP.newState({ name: name + ' — ' + label, sport: $('sport').value, format: fmt }); if ($('demo').checked) TP.demoTeams(st, 8); return { label, state: st }; });
+    $('evCreate').disabled = true; $('err').hidden = true;
+    try {
+      const r = await fetch('/api/event', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, states }) });
+      const d = await r.json(); if (!r.ok) throw new Error(d.error || 'erreur');
+      const add = d.cats.map((c) => ({ id: c.tid, token: c.token, name: name + ' — ' + c.label, ts: Date.now() }));
+      localStorage.setItem('tp_list', JSON.stringify(add.concat(list()).slice(0, 30)));
+      add.forEach((c) => localStorage.setItem('tp_token_' + c.id, c.token));
+      localStorage.setItem('tp_ev_' + d.id, d.token);
+      location.href = `/e/${d.id}#k=${d.token}`;
+    } catch (e) { $('err').textContent = 'Création impossible : ' + e.message; $('err').hidden = false; $('evCreate').disabled = false; }
+  };
   const join = () => { const c = $('code').value.trim().toLowerCase(); if (c) location.href = '/w/' + encodeURIComponent(c); };
   $('join').onclick = join;
   $('code').addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });
 })();
 </script>
+<script>try { UI.login(document.getElementById('relogBox'), '', { msg: 'Code du tournoi (visible dans le lien, par exemple /w/<b>abc123</b>) puis votre code personnel.' }); document.querySelector('#relogBox .lgbox').style.cssText = 'margin:0;padding:0;max-width:30rem'; document.querySelector('#relogBox h2').remove(); document.querySelector('#relogBox p').remove(); } catch (e) { /* */ }</script>
+<script src="/i18n.js"></script>
 </body>
 </html>

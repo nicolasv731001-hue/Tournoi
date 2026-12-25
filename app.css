@@ -1,11 +1,10 @@
-@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=Barlow:wght@400;500;600;700&display=swap');
 
 :root {
   --bg: #0a1020; --bg2: #0f1830; --panel: #131d36; --panel2: #1a2646; --line: #263556;
   --tx: #eef3ff; --mut: #8fa0c4; --acc: #3b82f6; --acc2: #60a5fa;
   --ok: #22c55e; --warn: #f59e0b; --bad: #ef4444; --live: #ff3d54;
   --r: 14px; --rs: 9px;
-  --fh: 'Barlow Condensed', 'Arial Narrow', system-ui, sans-serif;
+  --fh: 'Barlow Condensed', 'Roboto Condensed', 'Arial Narrow', 'Helvetica Neue', system-ui, sans-serif;
   --fb: 'Barlow', system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -179,3 +178,41 @@ label.f { display: block; font-size: .82rem; color: var(--mut); font-weight: 600
 [data-theme=sand] { --bg:#faf5ea; --bg2:#fff; --panel:#fffdf7; --panel2:#f3ead3; --line:#e0d2ae; --tx:#2b2412; --mut:#7d6f4a; --acc:#d97706; }
 [data-theme=mono] { --bg:#000; --bg2:#0a0a0a; --panel:#0f0f0f; --panel2:#1a1a1a; --line:#444; --tx:#fff; --mut:#bbb; --acc:#fff; }
 body[data-theme] { background: var(--bg); color: var(--tx); }
+
+.spband { overflow: hidden; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: .35rem 0; } .spband[hidden] { display: none; }
+.spin { display: inline-flex; white-space: nowrap; align-items: center; animation: spscroll linear infinite; width: max-content; } .spband:hover .spin { animation-play-state: paused; }
+.spi { display: inline-flex; align-items: center; padding: 0 2.2rem; font-weight: 700; font-size: 1.3em; color: var(--tx, #fff); opacity: .95; }
+@keyframes spscroll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+
+.callb { background: var(--acc, #3b82f6); color: #fff; border-radius: 14px; padding: .6rem 1.1rem; font-size: 1.05em; margin-bottom: .5rem; box-shadow: 0 0 0 0 #fff8; animation: callp 1.8s ease-in-out infinite; } .callb.mine { background: #16a34a; }
+@keyframes callp { 0%,100% { box-shadow: 0 0 0 0 #ffffff55; } 50% { box-shadow: 0 0 0 8px #ffffff00; } }
+#callb { font-size: 1.5rem; font-weight: 800; } #callb:empty { display: none; }
+
+/* accessibilité */
+:focus-visible { outline: 3px solid #fbbf24; outline-offset: 2px; border-radius: 6px; }
+button:focus:not(:focus-visible), a:focus:not(:focus-visible) { outline: none; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
+  #tick .in { animation: none !important; }
+}
+@media (pointer: coarse) { button, select, .wtabs button { min-height: 40px; } }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* reconnexion par code */
+.lgbox { max-width: 26rem; margin: 12vh auto 0; padding: 1.4rem; display: flex; flex-direction: column; gap: .8rem; text-align: center; }
+.lgin { width: 100%; padding: .8rem 1rem; font-size: 1.05rem; border-radius: 10px; border: 1px solid var(--line, #334155); background: var(--card, #111827); color: inherit; text-align: center; }
+.lgcode { font-size: 1.7rem; letter-spacing: .25em; text-transform: uppercase; font-family: var(--fh, inherit); font-weight: 700; }
+.lgov { position: fixed; inset: 0; background: #000b; z-index: 9999; display: grid; place-items: center; padding: 1rem; }
+.lgwrap { position: relative; background: var(--bg, #0b1220); border: 1px solid var(--line, #334155); border-radius: 16px; width: min(28rem, 100%); }
+.lgwrap .lgbox { margin: 0; } .lgx { position: absolute; right: .6rem; top: .6rem; }
+.lgcode::placeholder { letter-spacing: .1em; }
+
+/* Téléphone : rien ne déborde, cibles tactiles confortables (toutes les pages) */
+@media (max-width: 700px), (pointer: coarse) {
+  .row.nw { flex-wrap: wrap; }
+  .row.nw > .btn { white-space: normal; flex: 1 1 9em; text-align: center; line-height: 1.2; }
+  button, select, .btn, .tab, input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=hidden]) { min-height: 40px; }
+  button { min-width: 40px; }
+  input[type=checkbox], input[type=radio] { width: 22px; height: 22px; }
+  img, video, canvas, svg { max-width: 100%; }
+}

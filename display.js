@@ -17,7 +17,13 @@
     const ls = TP.liveMatches(S);
     if (!ls.length) return null;
     if (ls.length === 1) return { html: heroHTML(ls[0]) };
-    return { html: head('En direct') + `<div class="livegrid" style="grid-template-columns:repeat(${ls.length > 4 ? 2 : 1},1fr)">${ls.slice(0, 8).map((m) => UI.mc(S, m, { now: now() })).join('')}</div>` };
+    const nf = (S.settings.fields || []).length;
+    if (nf > 1) {
+      const fs = [...new Set(ls.map((m) => m.field == null ? -1 : m.field))].sort((a, b) => a - b);
+      const mx = Math.max(...fs.map((f) => ls.filter((m) => (m.field == null ? -1 : m.field) === f).length)), sz = mx <= 1 && fs.length <= 2 ? 'xl' : mx <= 2 && fs.length <= 3 ? 'lg' : '';
+      return { html: head('En direct') + `<div class="livegrid ${sz}" style="grid-template-columns:repeat(${Math.min(fs.length, 3)},1fr);align-items:start">${fs.map((f) => `<div class="fcol"><div class="fhead">📍 ${esc(f < 0 ? 'Terrain' : TP.fieldName(S, f))}</div>${ls.filter((m) => (m.field == null ? -1 : m.field) === f).slice(0, 3).map((m) => UI.mc(S, m, { now: now() })).join('')}</div>`).join('')}</div>` };
+    }
+    return { html: head('En direct') + `<div class="livegrid ${ls.length <= 2 ? 'lg' : ''}" style="grid-template-columns:repeat(${ls.length > 4 ? 2 : 1},1fr)">${ls.slice(0, 8).map((m) => UI.mc(S, m, { now: now() })).join('')}</div>` };
   }
   const logoOr = (id, c) => { const t = TP.team(S, id), lg = t && TP.safeLogo(t.logo); return lg ? `<img class="tl" src="${esc(lg)}" alt="">` : `<i style="background:${c}"></i>`; };
   function heroHTML(m) {
@@ -67,8 +73,8 @@
     if (!l.length) return null;
     const x = l[sub % l.length];
     const sk = x + '|' + sub, tn = Date.now();
-    if (!PREVIEW && !(window._sp && window._sp[0] === sk && tn - window._sp[1] < 3000)) { window._sp = [sk, tn]; try { navigator.sendBeacon(`/api/t/${ID}/sponsor`, new Blob([JSON.stringify({ name: x, sec: S.display.sponsorSec || 6 })], { type: 'application/json' })); } catch (e) { /* */ } }
-    return { html: head('Nos partenaires') + `<div class="sponsors one">${/^https?:\/\//.test(x) ? `<img src="${esc(x)}" alt="" style="max-height:60vh;max-width:80vw">` : `<div style="font-size:7rem">${esc(x)}</div>`}</div>`, pages: l.length, sec: S.display.sponsorSec || 6 };
+    if (!PREVIEW && !(window._sp && window._sp[0] === sk && tn - window._sp[1] < 3000)) { window._sp = [sk, tn]; try { navigator.sendBeacon(`/api/t/${ID}/sponsor`, new Blob([JSON.stringify({ name: /^data:/.test(x) ? 'Logo ' + (function (s) { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(36).slice(0, 5); })(x) : x, sec: S.display.sponsorSec || 6 })], { type: 'application/json' })); } catch (e) { /* */ } }
+    return { html: head('Nos partenaires') + `<div class="sponsors one">${TP.safeLogo(x) ? `<img src="${esc(TP.safeLogo(x))}" alt="" style="max-height:60vh;max-width:80vw">` : `<div style="font-size:7rem">${esc(x)}</div>`}</div>`, pages: l.length, sec: S.display.sponsorSec || 6 };
   }
   function sceneShoot() {
     const so = S.shootout, m = so && TP.match(S, so.mid); if (!m) return null;
@@ -86,9 +92,10 @@
   /* ---- scènes sociales ---- */
   function sceneMenu() {
     const mn = S.menu || {};
-    if (!(mn.items || []).length && !mn.note) return null;
+    const mi = TP.safeLogo(mn.image);
+    if (!(mn.items || []).length && !mn.note && !mi) return null;
     const rows = (mn.items || []).map((l) => { const [n, p] = String(l).split('|').map((x) => x.trim()); return `<div class="mrow"><span>${esc(n)}</span><i></i><b>${esc(p || '')}</b></div>`; }).join('');
-    return { html: head('🍔 Buvette') + `<div class="menu">${mn.hours ? `<div class="mh">${esc(mn.hours)}</div>` : ''}${mn.note ? `<div class="mnote">${esc(mn.note)}</div>` : ''}<div class="mrows">${rows}</div></div>` };
+    return { html: head('🍔 Buvette') + `<div class="menu">${mn.hours ? `<div class="mh">${esc(mn.hours)}</div>` : ''}${mn.note ? `<div class="mnote">${esc(mn.note)}</div>` : ''}<div class="mrows">${rows}</div>${mi ? `<img src="${esc(mi)}" alt="" style="max-height:62vh;max-width:90vw;border-radius:14px;margin-top:1rem">` : ''}</div>` };
   }
   function sceneWall() {
     const w = soc.wall || [];
@@ -118,6 +125,12 @@
     return { html: `<div class="qrscene"><div class="qrbox" id="bigqr"></div><div><h2>${esc(S.meta.name)}</h2><p>${S.teams.length} équipe(s) inscrite(s) · le tournoi va commencer</p><p>Scannez pour suivre en direct</p></div></div>`, after: () => UI.qr($('#bigqr'), `${UI.baseUrl(S)}/w/${ID}`, 320) };
   }
 
+  /* Écran de veille : jamais d'écran vide quand il n'y a rien à montrer */
+  function sceneIdle() {
+    const nx = TP.upcoming(S, 1)[0], F = (S.settings.fields || []).length > 1;
+    const t = nx ? `<div class="idl-n">Prochain match · <b>${TP.fmtT(nx.t)}</b></div><div class="idl-m">${esc(TP.sideName(S, nx, 'a'))} <i>–</i> ${esc(TP.sideName(S, nx, 'b'))}</div>${F && nx.field != null ? `<div class="idl-n">📍 ${esc(TP.fieldName(S, nx.field))}</div>` : ''}` : `<div class="idl-n">${S.meta.closed ? 'Merci à toutes et à tous' : 'Prochaines annonces bientôt'}</div>`;
+    return { html: `<div class="idle"><div class="idl-in"><div class="idl-c" id="idleclk"></div><div class="idl-h">${esc(S.meta.name)}</div>${t}<div class="idl-e" data-eta hidden></div></div></div>` };
+  }
   /* ---- choix de la scène ---- */
   function playlist() {
     const sc = S.display.scenes, l = [];
@@ -126,11 +139,12 @@
     return l;
   }
   function pick() {
+    if (S.meta.closed && S.phase !== 'setup') { const r = scenePodium(); if (r) return { name: 'podium', r, label: 'Tournoi clôturé' }; }
     if (S.shootout) { const r = sceneShoot(); if (r) return { name: 'shoot', r, label: 'Tirs au but' }; }
     if (S.phase === 'setup') return { name: 'qr', r: setupScene(), label: 'Bienvenue' };
     const d = S.display;
     if (d.mode === 'match') { const m = TP.match(S, d.pinMatch); if (m) return { name: 'match', r: { html: heroHTML(m) }, label: 'Match' }; }
-    if (d.mode === 'pin') { const r = (SC[d.scene] || sceneLive)(); return { name: d.scene, r: r || { html: `<div class="msgbig">${esc(NAMES[d.scene] || '')}<br><small style="font-size:.4em;color:var(--mut)">Rien à afficher pour l’instant</small></div>` }, label: NAMES[d.scene] }; }
+    if (d.mode === 'pin') { const r = (SC[d.scene] || sceneLive)(); return { name: d.scene, r: r || sceneIdle(), label: NAMES[d.scene] }; }
     // auto
     let pl = playlist();
     const hasLive = TP.liveMatches(S).length > 0;
@@ -139,14 +153,23 @@
       const k = pl[(idx + t) % pl.length], r = SC[k]();
       if (r) { idx = (idx + t) % pl.length; return { name: k, r, label: NAMES[k] }; }
     }
-    return { name: 'msg', r: { html: `<div class="msgbig">${esc(S.meta.name)}</div>` }, label: '' };
+    return { name: 'idle', r: sceneIdle(), label: '' };
   }
 
+  /* Rien ne doit être coupé ni caché : si la scène dépasse, on réduit son échelle pour tout faire tenir */
+  function fit() {
+    const st = $('#stage'), sc = st && st.querySelector('.scene'); if (!sc || sc.querySelector('.idle')) return;
+    const over = () => { const r = st.getBoundingClientRect(); let bad = false; sc.querySelectorAll('*').forEach((e) => { if (bad) return; const b = e.getBoundingClientRect(); if (b.width && b.height && (b.bottom > r.bottom + 1 || b.right > r.right + 1)) bad = true; }); return bad; };
+    sc.style.zoom = ''; let z = 1;
+    for (let i = 0; i < 18 && z > 0.45 && over(); i++) { z = Math.max(0.45, z - 0.04); sc.style.zoom = z.toFixed(2); }
+  }
+  window.addEventListener('resize', () => { if (S) fit(); });
   function draw(advance) {
     const p = pick();
     $('#stage').innerHTML = `<section class="scene">${p.r.html}</section>`;
     $('#stage').dataset.k = p.name;
     if (p.r.after) p.r.after();
+    fit();
     $('#scn').textContent = p.label || '';
     $('#scn').hidden = !p.label;
     return p;
@@ -180,8 +203,18 @@
     document.body.dataset.theme = S.display.theme;
     document.documentElement.style.fontSize = (16 * (S.display.scale || 1) * Math.max(0.5, Math.min(2.2, innerWidth / 1280))) + 'px';
     $('#tick').hidden = !S.display.ticker;
+    spBand(); callB();
     $('#corner').hidden = !S.display.showQR || (S.phase === 'setup') || $('#stage').dataset.k === 'qr';
     document.title = m.name + ' — Affichage';
+  }
+  function callB() { if (!S) return; const h = S.phase === 'setup' || PREVIEW ? '' : UI.callBanner(S, now()); if ($('#callb').innerHTML !== h) $('#callb').innerHTML = h; }
+  setInterval(callB, 4000);
+  let spKey = '';
+  function spBand() {
+    const el = $('#spb'), on = S.display.sponsorBand && (S.display.sponsors || []).length && $('#stage').dataset.k !== 'sponsors';
+    el.hidden = !on; if (!on) { spKey = ''; return; }
+    const k = JSON.stringify([S.display.sponsors, S.display.sponsorBandSec]); if (k === spKey) return; spKey = k;
+    el.innerHTML = UI.spBand(S.display.sponsors, S.display.sponsorBandSec);
   }
   function tickerHTML() {
     if (!S.display.ticker) return;
@@ -194,14 +227,15 @@
     if (key === lastKey) return;
     lastKey = key;
     const dur = Math.max(20, txt.replace(/<[^>]+>/g, '').length * 0.18);
-    $('#tick').innerHTML = txt ? `<span class="in" style="animation-duration:${dur}s">${txt}</span>` : '';
+    const unit = txt ? `<span class="u">${txt}</span>`.repeat(Math.max(2, Math.ceil(2400 / Math.max(200, txt.replace(/<[^>]+>/g, '').length * 11)) * 2)) : '';
+    $('#tick').innerHTML = txt ? `<span class="in" style="animation-duration:${dur}s">${unit}</span>` : `<span class="idle">${esc(S.meta.name)} · ${esc(S.meta.location || '')}</span>`;
   }
   function corner() {
     const el = $('#corner');
     if (el.dataset.u === UI.baseUrl(S) + ID) return;
     el.dataset.u = UI.baseUrl(S) + ID;
-    el.innerHTML = '<div class="qrbox" id="cq"></div>Suivre en direct';
-    UI.qr($('#cq'), `${UI.baseUrl(S)}/w/${ID}`, 110);
+    el.innerHTML = '<div class="qrbox" id="cq"></div><div class="qt"><b>Suivez en direct</b><span>Scannez avec votre téléphone</span></div>';
+    UI.qr($('#cq'), `${UI.baseUrl(S)}/w/${ID}`, 124);
   }
 
   /* ---- événements plein écran ---- */
@@ -213,6 +247,12 @@
     if (ev.type === 'countdown') return countdown(ev);
     if (ev.type === 'raffle') return raffle(ev);
     const d = S.display;
+    if (ev.type === 'callup') return;
+    if (ev.type === 'image') {
+      const src = TP.safeLogo(ev.src); if (!src) return;
+      const o = $('#ovl'); o.style.setProperty('--oc', '#000'); o.innerHTML = `<img src="${esc(src)}" alt="" style="max-width:94vw;max-height:94vh;border-radius:18px;box-shadow:0 10px 60px #000a">`; o.hidden = false;
+      clearTimeout(ovlTimer); ovlTimer = setTimeout(() => { o.hidden = true; }, Math.min(60, Math.max(3, +ev.sec || 12)) * 1000); return;
+    }
     if (!d.goalOverlay && ev.type !== 'flash' && ev.type !== 'announce') return;
     const color = ev.color || '#3b82f6';
     let h = '';
@@ -316,7 +356,7 @@
     onStatus: (s) => { if (s === 'off') { if (!offBadge) { offBadge = document.createElement('div'); offBadge.className = 'off'; offBadge.textContent = 'Reconnexion…'; document.body.appendChild(offBadge); } } else if (offBadge) { offBadge.remove(); offBadge = null; } },
     onGone: () => { document.body.innerHTML = '<div class="empty" style="padding-top:30vh"><b>🛑</b>Tournoi introuvable ou supprimé</div>'; },
   });
-  setInterval(() => { if (!S) return; UI.tick(document, S, now()); const w = $('#wall'); if (w) w.textContent = new Date(now()).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); }, 500);
+  setInterval(() => { if (!S) return; UI.tick(document, S, now()); const ic = $('#idleclk'); if (ic) ic.textContent = new Date(now()).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); const w = $('#wall'); if (w) w.textContent = new Date(now()).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); }, 500);
   setInterval(() => { if (S) tickerHTML(); }, 20000);
   window.addEventListener('resize', () => { if (S) buildChrome(); });
   document.addEventListener('mousemove', () => { document.body.classList.add('mouse'); clearTimeout(window._mm); window._mm = setTimeout(() => document.body.classList.remove('mouse'), 2500); });

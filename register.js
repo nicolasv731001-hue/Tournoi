@@ -28,5 +28,5 @@
     if (!r.ok) return document.getElementById('er').innerHTML = `<div class="msg err" style="margin-bottom:.6rem">${esc(j.error || 'Erreur')}</div>`;
     done = j.status; render();
   });
-  UI.connect({ id: ID, role: 'preview', onState(s) { S = s; UI.setAccent(s); document.title = 'Inscription — ' + s.meta.name; if (!done && document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return; render(); }, onGone() { $app.innerHTML = '<div class="empty"><b>🛑</b>Tournoi introuvable.</div>'; } });
+  UI.connect({ id: ID, role: 'preview', onState(s) { if (s.meta.closed) { document.body.innerHTML = UI.closedHtml(s); return; } S = s; UI.setAccent(s); document.title = 'Inscription — ' + s.meta.name; if (!done && document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return; render(); }, onGone() { $app.innerHTML = '<div class="empty"><b>🛑</b>Tournoi introuvable.</div>'; } });
 })();

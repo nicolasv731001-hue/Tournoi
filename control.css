@@ -96,3 +96,10 @@ body.printing .poster p { font-size: 1.6rem; }
   .nx { grid-template-columns: 3.4em 1fr; }
   .nx .vs { grid-column: 1 / -1; }
 }
+
+.pgrid { overflow-x: auto; padding: .6rem; } .prow { display: grid; grid-template-columns: 4.2em repeat(var(--F), minmax(9.5em, 1fr)); gap: .35rem; margin-bottom: .35rem; }
+.ptime { font-weight: 800; padding-top: .5rem; color: var(--mut); } .pfh { font-weight: 800; text-align: center; color: var(--acc2, #60a5fa); }
+.pcell { min-height: 3.6em; border: 1px dashed var(--line); border-radius: 10px; display: grid; place-items: center; padding: .2rem; } .pcell.free:hover { background: #3b82f622; }
+.pchip { width: 100%; background: var(--panel2, #1e293b); border-radius: 8px; padding: .35rem .5rem; font-size: .82rem; cursor: grab; border: 2px solid transparent; line-height: 1.25; }
+.pchip small { display: block; color: var(--mut); font-size: .7rem; } .pchip.live { border-color: #ef4444; } .pchip.done { opacity: .5; cursor: default; } .pchip.bad { border-color: #f59e0b; background: #7f1d1d66; } .pchip.sel { border-color: #3b82f6; box-shadow: 0 0 0 3px #3b82f655; }
+.ptray { display: flex; flex-wrap: wrap; gap: .4rem; } .ptray .pchip { width: auto; }

@@ -15,6 +15,7 @@
     } catch (e) { UI.toast('Pas de connexion', 'bad'); }
     busy = false;
   }
+  const isMine = (m) => !!(me.label && m.ref && TP.refName(S, m).toLowerCase() === me.label.toLowerCase());
   const myMatches = () => S.matches.filter((m) => !m.bye && m.a && m.b && (me.field == null || m.field === me.field));
   function current() {
     const l = myMatches();
@@ -22,6 +23,8 @@
     if (sel && ids.includes(sel)) return TP.match(S, sel);
     const live = l.filter((m) => m.status === 'live').sort(TP.sortByTime)[0];
     if (live) return live;
+    const mine1 = l.filter((m) => m.status === 'scheduled' && isMine(m)).sort(TP.sortByTime)[0];
+    if (mine1) return mine1;
     return l.filter((m) => m.status === 'scheduled').sort(TP.sortByTime)[0] || l.filter((m) => m.status === 'done').sort(TP.sortByTime).pop() || null;
   }
   function players(m, side) {
@@ -35,6 +38,7 @@
     return `${ic} ${esc(nm || t)} <small>${esc(nm ? t : '')}</small>`;
   }
   function render() {
+    if (document.activeElement && document.activeElement.dataset && document.activeElement.dataset.sp != null) return;
     if (!S) return;
     const m = current();
     let h = `<div class="mhead"><h1>🎽 ${esc(S.meta.name)}</h1><div class="sub">${esc(me.label || 'Arbitre')}${me.field != null ? ' · ' + esc(TP.fieldName(S, me.field)) : ''}</div></div>`;
@@ -46,16 +50,18 @@
       <div class="clk" id="clk">${esc(TP.clockText(S, m, now))}</div>`;
     if (m.status === 'scheduled') h += `<button class="btn pri lg block" data-a="start">▶ Coup d’envoi</button>`;
     else if (m.status === 'live') {
-      h += `<div class="row"><button class="btn ok" data-g="a">⚽ But ${esc(TP.sideName(S, m, 'a'))}</button><button class="btn ok" data-g="b">⚽ But ${esc(TP.sideName(S, m, 'b'))}</button></div>
+      const SP = TP.isSetSport(S), sl = (m.sets || []).slice(); while (sl.length < 5) sl.push(['', '']);
+      if (SP) h += `<div class="card"><b>Score par sets</b>${sl.slice(0, 5).map((p, i) => `<div class="row nw" style="align-items:center;gap:.4rem;margin-top:.3rem"><span class="mut" style="width:3.5em">Set ${i + 1}</span><input type="number" inputmode="numeric" min="0" max="99" data-sp="${i}.0" value="${p[0]}" style="width:4.5em"><span>–</span><input type="number" inputmode="numeric" min="0" max="99" data-sp="${i}.1" value="${p[1]}" style="width:4.5em"></div>`).join('')}<button class="btn pri block" style="margin-top:.5rem" data-a="saveSets">✔ Enregistrer les sets</button></div>`;
+      if (!SP) h += `<div class="row"><button class="btn ok" data-g="a">⚽ But ${esc(TP.sideName(S, m, 'a'))}</button><button class="btn ok" data-g="b">⚽ But ${esc(TP.sideName(S, m, 'b'))}</button></div>
       <div class="row"><button class="btn warn" data-c="a">🟨 Carton ${esc(TP.sideName(S, m, 'a'))}</button><button class="btn warn" data-c="b">🟨 Carton ${esc(TP.sideName(S, m, 'b'))}</button></div>
       <div class="row3"><button class="btn" data-a="${m.clock.run ? 'pause' : 'resume'}">${m.clock.run ? '⏸ Pause' : '▶ Reprise'}</button><button class="btn" data-a="nextPeriod">⏭ Période</button><button class="btn" data-a="minute" data-d="1">+1 min</button></div>
-      <div class="row"><button class="btn ghost" data-m="a">− but A</button><button class="btn ghost" data-m="b">− but B</button></div>
-      <button class="btn bad block" data-a="end">⏹ Fin du match</button>`;
+      <div class="row"><button class="btn ghost" data-m="a">− but A</button><button class="btn ghost" data-m="b">− but B</button></div>`;
+      h += `<button class="btn bad block" data-a="end">⏹ Fin du match</button>`;
     }
     const evs = (m.events || []).filter((v) => ['goal', 'yellow', 'red'].includes(v.type)).reverse();
     if (evs.length) h += `<div class="evl">${evs.map((v) => `<div><span>${v.min != null ? v.min + '′ ' : ''}${evText(m, v)}</span><button class="btn sm ghost" data-del="${v.id}">✕</button></div>`).join('')}</div>`;
     h += '</div>';
-    if (others.length) h += `<div class="mcard"><h3>Autres matchs du terrain</h3>${others.slice(0, 6).map((x) => `<button class="btn block ghost" style="margin-bottom:.4rem;justify-content:space-between" data-sel="${x.id}"><span>${esc(TP.fmtT(x.t))} · ${esc(TP.sideName(S, x, 'a'))} – ${esc(TP.sideName(S, x, 'b'))}</span><span>${x.status === 'live' ? '🔴' : ''}</span></button>`).join('')}</div>`;
+    if (others.length) h += `<div class="mcard"><h3>Autres matchs</h3>${others.slice(0, 6).map((x) => `<button class="btn block ghost" style="margin-bottom:.4rem;justify-content:space-between" data-sel="${x.id}"><span>${esc(TP.fmtT(x.t))} · ${esc(TP.sideName(S, x, 'a'))} – ${esc(TP.sideName(S, x, 'b'))}</span><span>${x.status === 'live' ? '🔴' : isMine(x) ? '⭐ à vous' : TP.refName(S, x) ? '🎽 ' + esc(TP.refName(S, x)) : ''}</span></button>`).join('')}</div>`;
     $app.innerHTML = h;
     if (pend) sheet(m);
   }
@@ -85,9 +91,10 @@
     const b = ev.target.closest('button'); if (!b || !S) return;
     const m = current(); if (!m) return;
     if (b.dataset.sel) { sel = b.dataset.sel; return render(); }
+    if (b.dataset.a === 'saveSets') { const sets = [0, 1, 2, 3, 4].map((i) => [document.querySelector(`[data-sp="${i}.0"]`).value, document.querySelector(`[data-sp="${i}.1"]`).value]); return api({ op: 'sets', id: m.id, sets }); }
     if (b.dataset.a) {
       if (b.dataset.a === 'end' && !confirm('Terminer le match ?')) return;
-      return api({ op: b.dataset.a, id: m.id, d: +b.dataset.d || 0 });
+      return api({ op: b.dataset.a, id: m.id, d: +b.dataset.d || 0, nowMin: new Date().getHours() * 60 + new Date().getMinutes() });
     }
     if (b.dataset.g) { if (players(m, b.dataset.g).length) { pend = { kind: 'goal', side: b.dataset.g }; return sheet(m); } return api({ op: 'goal', id: m.id, side: b.dataset.g }); }
     if (b.dataset.c) { pend = { kind: 'card', side: b.dataset.c }; return sheet(m); }
@@ -97,11 +104,11 @@
   setInterval(() => { if (!S) return; const m = current(); const c = document.getElementById('clk'); if (m && c) c.textContent = TP.clockText(S, m, net.now()); }, 500);
 
   async function start() {
-    if (!KEY) return $app.innerHTML = '<div class="empty"><b>🔑</b>Lien arbitre incomplet. Demandez le lien ou le QR code à l’organisateur.</div>';
+    if (!KEY) return UI.login($app, ID, { msg: 'Saisissez votre code arbitre (sur votre fiche d’accès) pour retrouver vos matchs.' });
     const r = await fetch(`/api/t/${ID}/me`, { headers: { 'X-Token': KEY } });
-    if (!r.ok) return $app.innerHTML = '<div class="empty"><b>🚫</b>Clé refusée ou tournoi introuvable.</div>';
+    if (!r.ok) { try { localStorage.removeItem('tp_ref_' + ID); } catch (e) { /* */ } return UI.login($app, ID, { msg: 'Votre accès n’est plus valide. Saisissez votre code arbitre pour vous reconnecter.' }); }
     me = await r.json();
-    net = UI.connect({ id: ID, role: 'referee', onState(s) { S = s; document.title = 'Arbitre — ' + s.meta.name; UI.setAccent(s); if (!document.querySelector('.sheet')) render(); }, onGone() { $app.innerHTML = '<div class="empty"><b>🛑</b>Ce tournoi a été supprimé.</div>'; } });
+    net = UI.connect({ id: ID, role: 'referee', onState(s) { if (s.meta.closed) { document.body.innerHTML = UI.closedHtml(s); return; } S = s; document.title = 'Arbitre — ' + s.meta.name; UI.setAccent(s); if (!document.querySelector('.sheet')) render(); }, onGone() { $app.innerHTML = '<div class="empty"><b>🛑</b>Ce tournoi a été supprimé.</div>'; } });
   }
   start();
 })();

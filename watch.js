@@ -21,13 +21,13 @@
       if (S.ties.length && p.showBracket) t.push(['bracket', '🏆 Tableau']);
       if (S.settings.trackScorers && p.showScorers) t.push(['scorers', '⚽ Buteurs']);
     }
-    if (p.predictions) t.push(['pred', '🔮 Pronos']);
-    if (p.mvp && S.phase !== 'setup') t.push(['mvp', '⭐ Joueur du match']);
-    if (p.photos) t.push(['photos', '📸 Photos']);
-    if (p.showMenu && ((S.menu || {}).items || []).length) t.push(['menu', '🍔 Buvette']);
+    if (p.predictions && !S.meta.closed) t.push(['pred', '🔮 Pronos']);
+    if (p.mvp && S.phase !== 'setup' && !S.meta.closed) t.push(['mvp', '⭐ Joueur du match']);
+    if (p.photos && !S.meta.closed) t.push(['photos', '📸 Photos']);
+    if (p.showMenu && (((S.menu || {}).items || []).length || TP.safeLogo((S.menu || {}).image))) t.push(['menu', '🍔 Buvette']);
     if (p.showStats && S.phase !== 'setup') t.push(['stats', '📈 Stats']);
     if (p.showStats && (S.history || []).length) t.push(['hist', '📜 Palmarès']);
-    if (p.allowFollow) t.splice(1, 0, ['mine', '⭐ Mon équipe']);
+    if (p.allowFollow && !S.meta.closed) t.splice(1, 0, ['mine', '⭐ Mon équipe']);
     t.push(['teams', '👥 Équipes'], ['info', 'ℹ️ Infos']);
     return t;
   }
@@ -39,6 +39,7 @@
     let h = '';
     if (S.phase === 'setup') return `<div class="card"><h3>Le tournoi n’a pas encore commencé</h3><p class="mut">${S.teams.length} équipe(s) inscrite(s). Cette page se mettra à jour toute seule.</p></div>`;
     if (c) h += `<div class="card" style="text-align:center"><div style="font-size:3rem">🏆</div><h3>Champion : ${esc(TP.tname(S, c))}</h3></div>`;
+    h += '<div class="mut" data-eta hidden style="text-align:center;font-weight:600"></div>';
     h += sect('🔴 En direct', lives.length ? mcs(lives) : '<div class="empty">Aucun match en cours.</div>');
     const mine = follow.length ? TP.upcoming(S, 99).filter((m) => follow.includes(m.a) || follow.includes(m.b)).slice(0, 3) : [];
     if (mine.length) h += sect('⭐ Mes équipes', mcs(mine));
@@ -49,7 +50,10 @@
   }
   function liveTab() {
     const l = TP.liveMatches(S);
-    return sect('En direct', mcs(l)) + sect('À suivre', mcs(TP.upcoming(S, 5)));
+    const nf = (S.settings.fields || []).length;
+    let live = mcs(l);
+    if (nf > 1 && l.length) live = [...new Set(l.map((m) => m.field == null ? -1 : m.field))].sort((a, b) => a - b).map((f) => `<h3 style="margin:.6em 0 .3em">📍 ${esc(f < 0 ? 'Terrain' : TP.fieldName(S, f))}</h3>` + mcs(l.filter((m) => (m.field == null ? -1 : m.field) === f))).join('');
+    return sect('En direct', live) + sect('À suivre', mcs(TP.upcoming(S, 5)));
   }
   function table() {
     return `<div class="cols" style="display:flex;flex-direction:column;gap:.8rem">${UI.allStandings(S, { follow })}</div>`;
@@ -86,6 +90,8 @@
       const nx = ms.find((m) => m.status !== 'done');
       const fieldName = (m) => (S.settings.fields.length > 1 && m.field != null ? ' · 📍 ' + esc(TP.fieldName(S, m.field)) : '');
       h += `<div class="card"><h3 style="display:flex;justify-content:space-between;gap:.5rem">${UI.tm(S, id)}<button class="btn sm ghost" data-f="${id}">Ne plus suivre</button></h3>${nx ? `<div style="margin:.4rem 0"><b>${nx.status === 'live' ? '🔴 En cours' : '⏭ Prochain match'}</b> : ${esc(TP.fmtT(nx.t))}${fieldName(nx)}<br>${esc(TP.sideName(S, nx, 'a'))} – ${esc(TP.sideName(S, nx, 'b'))}</div>` : '<div class="mut">Plus de match à jouer pour le moment.</div>'}</div>`;
+      const ra = S.matches.filter((m) => m.refTeam === id && m.status !== 'done').sort(TP.sortByTime);
+      if (ra.length) h += `<div class="card" style="border-color:#fbbf24"><h3>🎽 ${esc(t.name)} arbitre</h3>${ra.map((m) => `<div style="padding:.25rem 0"><b>${esc(TP.fmtT(m.t))}</b> · ${esc(TP.sideName(S, m, 'a'))} – ${esc(TP.sideName(S, m, 'b'))}${fieldName(m)}</div>`).join('')}</div>`;
       h += sect('Ses matchs', mcs(ms));
       const opp = [...new Set(ms.map((m) => (m.a === id ? m.b : m.a)))].filter(Boolean);
       if (opp.length) h += `<div class="card"><h3>Adversaires</h3>${opp.map((o) => `<div style="padding:.2rem 0">${UI.tm(S, o)}</div>`).join('')}</div>`;
@@ -96,6 +102,13 @@
   }
   const feedHtml = () => ((S.feed || []).length ? sect('💬 En direct de la salle', (S.feed || []).slice(0, 6).map((f) => `<div class="card" style="padding:.6rem .8rem">${esc(f.text)} <small class="mut">${new Date(f.ts).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</small></div>`).join('')) : '');
   const b64u = (b) => Uint8Array.from(atob((b + '='.repeat((4 - b.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+  // Après le choix d'équipes : demande l'autorisation puis abonne ce téléphone aux alertes (reçues écran éteint)
+  async function alertsOn() {
+    if (!follow.length || !window.Notification || !('PushManager' in window)) return pushSync(false);
+    if (Notification.permission === 'default') { try { await Notification.requestPermission(); } catch (e) { /* */ } }
+    if (Notification.permission === 'granted') return pushSync(true);
+    pushSync(false);
+  }
   async function pushSync(ask) {
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) { if (ask) UI.toast('Alertes non prises en charge par ce navigateur (sur iPhone : installez d’abord l’appli sur l’écran d’accueil).', 'warn', 7000); return; }
     try {
@@ -147,7 +160,8 @@
   }
   function menu() {
     const mn = S.menu || {};
-    return `<div class="card"><h3>🍔 Buvette</h3>${mn.hours ? `<div class="mut">${esc(mn.hours)}</div>` : ''}${mn.note ? `<div style="margin:.4rem 0;color:var(--acc2);font-weight:700">${esc(mn.note)}</div>` : ''}${(mn.items || []).map((l) => { const [n, p] = String(l).split('|').map((x) => x.trim()); return `<div style="display:flex;justify-content:space-between;padding:.35rem 0;border-top:1px solid var(--line)"><span>${esc(n)}</span><b>${esc(p || '')}</b></div>`; }).join('')}</div>`;
+    const mi = TP.safeLogo(mn.image);
+    return `<div class="card"><h3>🍔 Buvette</h3>${mi ? `<img src="${esc(mi)}" alt="" style="width:100%;border-radius:12px;margin:.4rem 0">` : ''}${mn.hours ? `<div class="mut">${esc(mn.hours)}</div>` : ''}${mn.note ? `<div style="margin:.4rem 0;color:var(--acc2);font-weight:700">${esc(mn.note)}</div>` : ''}${(mn.items || []).map((l) => { const [n, p] = String(l).split('|').map((x) => x.trim()); return `<div style="display:flex;justify-content:space-between;padding:.35rem 0;border-top:1px solid var(--line)"><span>${esc(n)}</span><b>${esc(p || '')}</b></div>`; }).join('')}</div>`;
   }
   const stats = () => sect('Statistiques', UI.statsHtml(S));
   const hist = () => sect('Palmarès', `<div class="card">${UI.historyHtml(S)}</div>`);
@@ -188,19 +202,42 @@
   { const l = document.createElement('link'); l.rel = 'manifest'; l.href = `/manifest/${ID}.webmanifest`; document.head.appendChild(l); }
   const V = { mine, pred, mvp, photos, menu, stats, hist, home, live: liveTab, table, sched, bracket: () => UI.bracket(S, { follow }), scorers: () => sect('Meilleurs marqueurs', `<div class="card">${UI.scorers(S, 20)}</div>`), teams: teamsTab, info: infoTab };
 
+  /* ---- première visite : choisir son équipe favorite ---- */
+  function welcome() {
+    let dis = false; try { dis = !!localStorage.getItem('tp_welcome_' + ID); } catch (e) { dis = true; }
+    const old = document.getElementById('wel');
+    if (dis || follow.length && !old || !S.public.allowFollow || S.teams.length < 2 || S.phase === 'setup') { if (old && (dis || S.phase === 'setup')) old.remove(); return; }
+    if (old) { old.querySelectorAll('[data-w]').forEach((b) => { const on = follow.includes(b.dataset.w); b.className = on ? 'on' : ''; b.textContent = (on ? '⭐ ' : '☆ ') + TP.tname(S, b.dataset.w); }); return; }
+    const d = document.createElement('div'); d.id = 'wel';
+    d.style.cssText = 'position:fixed;inset:0;z-index:60;background:#000c;display:flex;align-items:flex-end;justify-content:center;padding:0';
+    d.innerHTML = `<div style="background:var(--panel,#111827);color:var(--tx,#fff);width:100%;max-width:560px;max-height:85vh;overflow:auto;border-radius:18px 18px 0 0;padding:1.2rem"><h2 style="margin:0 0 .3em">⭐ Quelle est votre équipe ?</h2><p class="mut" style="margin:0 0 .8em">Choisissez une ou plusieurs équipes : vous serez prévenu de leurs buts, de leurs matchs et quand c’est bientôt à elles de jouer — même écran éteint (acceptez les notifications).</p><div class="follow">${S.teams.map((t) => `<button data-w="${t.id}">☆ ${esc(t.name)}</button>`).join('')}</div><div class="row" style="margin-top:1em;gap:.5rem"><button class="btn pri" id="welOk" style="flex:1">Valider 🔔</button><button class="btn" id="welNo">Plus tard</button></div></div>`;
+    document.body.appendChild(d);
+  }
+  const closeWel = () => { try { localStorage.setItem('tp_welcome_' + ID, '1'); } catch (e) { /* */ } const o = document.getElementById('wel'); if (o) o.remove(); };
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-w]');
+    if (b) { const id = b.dataset.w; follow = follow.includes(id) ? follow.filter((x) => x !== id) : follow.concat(id); saveFollow(); return welcome(); }
+    if (e.target.id === 'welOk') { alertsOn(); closeWel(); render(); }
+    if (e.target.id === 'welNo') closeWel();
+  });
+  setInterval(() => { if (S && S.settings.callUpOn && $('#main') && !$('#main').hidden) render(); }, 15000);
   function render() {
     if (!S) return;
+    welcome();
     UI.setAccent(S);
     document.body.dataset.theme = S.public.theme || S.display.theme || 'night';
     document.title = S.meta.name + ' — en direct';
+    const lsel = document.getElementById('langsel');
     $('#hd').innerHTML = `<div class="lg">${esc(S.meta.logo)}</div><div><h1>${esc(S.meta.name)}</h1><small>${esc([S.meta.subtitle, S.meta.location].filter(Boolean).join(' · ') || TP.STAGE_LABEL[TP.stage(S)])}</small></div><div class="sp"></div><span class="st-dot ${net && net.ok === false ? 'off' : ''}" title="connexion"></span>`;
+    if (lsel) $('#hd').appendChild(lsel);
     const T = tabs(); if (!T.some((t) => t[0] === tab)) tab = 'home';
     $('#nav').innerHTML = T.map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-t="${k}">${l}</button>`).join('');
+    { const on = $('#nav .on'); if (on && on.scrollIntoView) { const n = $('#nav'); n.scrollLeft = Math.max(0, on.offsetLeft - (n.clientWidth - on.offsetWidth) / 2); } }
     $('#ann').innerHTML = UI.activeAnnouncements(S, now()).map((a) => `<div class="ann ${a.level}">📣 ${esc(a.text)}</div>`).join('');
     const ae = document.activeElement;
     if (ae && /^(INPUT|TEXTAREA)$/.test(ae.tagName) && ['pred', 'photos'].includes(tab) && $('#main').contains(ae)) return;
     const y = scrollY;
-    $('#main').innerHTML = V[tab]();
+    $('#main').innerHTML = (S.meta.closed ? `<div class="callb" style="background:#475569;animation:none">🏁 <b>Tournoi clôturé</b> — merci à tous ! Les résultats finaux restent consultables ci-dessous.</div>` : '') + (S.phase !== 'setup' && !S.meta.closed ? UI.callBanner(S, now(), null, follow) : '') + (S.public.showSponsors !== false && (S.display.sponsors || []).length ? `<div style="margin-bottom:.7rem">${UI.spBand(S.display.sponsors, S.display.sponsorBandSec)}</div>` : '') + V[tab]();
     scrollTo(0, y);
     if (tab === 'info') { const e = $('#wq'); if (e) UI.qr(e, `${UI.baseUrl(S)}/w/${ID}`, 180); }
   }
@@ -223,8 +260,7 @@
     const f = e.target.closest('[data-f]');
     if (f) {
       const id = f.dataset.f; follow = follow.includes(id) ? follow.filter((x) => x !== id) : follow.concat(id); saveFollow();
-      if (follow.length && window.Notification && Notification.permission === 'default') Notification.requestPermission();
-      pushSync(false);
+      alertsOn();
       return render();
     }
     if (e.target.closest('[data-share]')) {
@@ -241,6 +277,7 @@
     onGone: () => { document.body.innerHTML = '<div class="empty" style="padding-top:25vh"><b>🛑</b>Ce tournoi n’existe pas ou a été supprimé.<br><br><a class="btn" href="/">Accueil</a></div>'; },
   });
   loadSocial(); loadMine();
+  { const rl = document.getElementById('relog'); if (rl) rl.onclick = () => UI.loginOverlay(ID); }
   setInterval(() => { if (S) UI.tick(document, S, now()); }, 1000);
   setInterval(() => { if (S && UI.activeAnnouncements(S, now()).length !== document.querySelectorAll('#ann .ann').length) render(); }, 10000);
 })();

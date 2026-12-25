@@ -7,6 +7,7 @@
   if (TEAM && KEY) { try { localStorage.setItem('tp_cap_' + ID, JSON.stringify([TEAM, KEY])); } catch (e) { /* */ } }
   else { try { const o = JSON.parse(localStorage.getItem('tp_cap_' + ID) || 'null'); if (o) { TEAM = o[0]; KEY = o[1]; } } catch (e) { /* */ } }
   let S = null, rep = { mode: 'off', reports: {} }, net = null, msg = {};
+  if (!TEAM || !KEY) { UI.login($app, ID, { msg: 'Saisissez le code de votre équipe pour retrouver vos matchs et envoyer vos scores.' }); return; }
 
   async function loadRep() {
     try { const r = await fetch(`/api/t/${ID}/report?team=${encodeURIComponent(TEAM)}&key=${encodeURIComponent(KEY)}`, { cache: 'no-store' }); if (r.ok) rep = await r.json(); } catch (e) { /* */ }
@@ -20,6 +21,8 @@
     if (rep.mode === 'off') h += '<div class="msg info">La saisie des scores par les capitaines est désactivée pour ce tournoi.</div>';
     const mine = S.matches.filter((m) => !m.bye && m.a && m.b && (m.a === TEAM || m.b === TEAM)).sort(TP.sortByTime);
     const todo = mine.filter((m) => m.status !== 'done'), done = mine.filter((m) => m.status === 'done');
+    const ra = S.matches.filter((m) => m.refTeam === TEAM && m.status !== 'done').sort(TP.sortByTime);
+    if (ra.length) h += `<div class="msg info" style="border:2px solid #fbbf24"><b>🎽 Votre équipe arbitre :</b>${ra.map((m) => `<div>${esc(TP.fmtT(m.t))} · ${esc(TP.sideName(S, m, 'a'))} – ${esc(TP.sideName(S, m, 'b'))}${S.settings.fields.length > 1 && m.field != null ? ' · ' + esc(TP.fieldName(S, m.field)) : ''}</div>`).join('')}</div>`;
     h += '<h2>Mes matchs</h2>';
     h += todo.map((m) => card(m)).join('') || '<div class="empty">Aucun match à venir.</div>';
     if (done.length) h += '<h2>Terminés</h2>' + done.map((m) => `<div class="mcard">${esc(TP.sideName(S, m, 'a'))} <b>${TP.effScore(m, S)[0]} – ${TP.effScore(m, S)[1]}</b> ${esc(TP.sideName(S, m, 'b'))}</div>`).join('');
@@ -46,5 +49,5 @@
     msg[id] = r.ok ? ['ok', j.status === 'applied' ? 'Score validé automatiquement ✔' : 'Score envoyé ✔'] : ['err', j.error || 'Erreur'];
     await loadRep();
   });
-  net = UI.connect({ id: ID, role: 'watch', onState(s) { S = s; UI.setAccent(s); document.title = 'Capitaine — ' + s.meta.name; loadRep(); }, onGone() { $app.innerHTML = '<div class="empty"><b>🛑</b>Tournoi supprimé.</div>'; } });
+  net = UI.connect({ id: ID, role: 'watch', onState(s) { if (s.meta.closed) { document.body.innerHTML = UI.closedHtml(s); return; } S = s; UI.setAccent(s); document.title = 'Capitaine — ' + s.meta.name; loadRep(); }, onGone() { $app.innerHTML = '<div class="empty"><b>🛑</b>Tournoi supprimé.</div>'; } });
 })();

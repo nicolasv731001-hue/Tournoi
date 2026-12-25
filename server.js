@@ -25,14 +25,114 @@ const TP = loadEngine();
 
 try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (e) { console.warn('Dossier de données indisponible :', e.message); }
 
+/* ---------- Sauvegarde automatique vers un dépôt GitHub PRIVÉ (optionnelle) ----------
+   Variables : BACKUP_GITHUB_REPO=compte/depot  BACKUP_GITHUB_TOKEN=…  (BACKUP_BRANCH=main, BACKUP_DIR=sauvegardes, BACKUP_MIN_SEC=20)
+   Les fichiers contiennent les clés d'accès des tournois : le dépôt DOIT être privé (l'envoi est refusé s'il est public). */
+const BK = { repo: process.env.BACKUP_GITHUB_REPO || '', token: process.env.BACKUP_GITHUB_TOKEN || '', branch: process.env.BACKUP_BRANCH || 'main',
+  dir: (process.env.BACKUP_DIR || 'sauvegardes').replace(/^\/+|\/+$/g, ''), api: process.env.BACKUP_API || 'https://api.github.com',
+  every: Math.max(1, +process.env.BACKUP_EVERY_MIN || 5), minGap: Math.max(5, +process.env.BACKUP_MIN_SEC || 20) * 1000, lastRun: 0, last: 0, err: '', sent: 0, sha: new Map(), hash: new Map(), dirty: new Set(), del: new Set(), priv: null, privAt: 0, busy: false };
+BK.on = !!(BK.repo && BK.token && /^[\w.-]+\/[\w.-]+$/.test(BK.repo));
+const BK_FILE = /^(tournoi|evenement)_[A-Za-z0-9]+\.json$|^vapid\.json$/;
+function ghReq(method, urlPath, body, raw) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(BK.api.replace(/\/+$/, '') + urlPath), lib = u.protocol === 'http:' ? http : require('https');
+    const data = body ? Buffer.from(JSON.stringify(body)) : null;
+    const r = lib.request({ method, hostname: u.hostname, port: u.port || (u.protocol === 'http:' ? 80 : 443), path: u.pathname + u.search, timeout: 20000,
+      headers: Object.assign({ Authorization: 'Bearer ' + BK.token, 'User-Agent': 'tournoi-pro-backup', Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }, data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}) }, (res) => {
+      const ch = []; res.on('data', (c) => ch.push(c)); res.on('end', () => { const b = Buffer.concat(ch); resolve({ status: res.statusCode, body: raw && res.statusCode === 200 ? b : (() => { try { return JSON.parse(b.toString('utf8') || 'null'); } catch (e) { return null; } })() }); });
+    });
+    r.on('timeout', () => r.destroy(new Error('délai dépassé'))); r.on('error', reject);
+    if (data) r.write(data); r.end();
+  });
+}
+const gitSha = (buf) => crypto.createHash('sha1').update('blob ' + buf.length + '\0').update(buf).digest('hex');
+const bkPath = (f) => '/repos/' + BK.repo + '/contents/' + BK.dir + '/' + f;
+async function bkIsPrivate() {
+  if (BK.priv !== null && Date.now() - BK.privAt < 600e3) return BK.priv;
+  const r = await ghReq('GET', '/repos/' + BK.repo);
+  if (r.status !== 200 || !r.body) throw new Error(r.status === 404 ? 'dépôt introuvable ou jeton sans accès' : r.status === 401 ? 'jeton refusé' : 'GitHub a répondu ' + r.status);
+  BK.priv = r.body.private === true; BK.privAt = Date.now(); return BK.priv;
+}
+async function bkList() {
+  const r = await ghReq('GET', bkPath('').replace(/\/$/, '') + '?ref=' + encodeURIComponent(BK.branch));
+  if (r.status === 404) return [];
+  if (r.status !== 200 || !Array.isArray(r.body)) throw new Error('liste impossible (' + r.status + ')');
+  return r.body.filter((x) => x.type === 'file' && BK_FILE.test(x.name));
+}
+function bkSoon(ms) {
+  if (!BK.on) return; clearTimeout(BK.tm);
+  const wait = ms != null ? ms : Math.max(2500, BK.minGap - (Date.now() - BK.lastRun));
+  BK.tm = setTimeout(bkFlush, wait); if (BK.tm.unref) BK.tm.unref();
+}
+function bkMark(file) { if (BK.on && BK_FILE.test(file)) { BK.dirty.add(file); BK.del.delete(file); bkSoon(); } }
+function bkRemove(file) { if (BK.on && BK_FILE.test(file)) { BK.del.add(file); BK.dirty.delete(file); } }
+async function bkPut(file) {
+  const fp = path.join(DATA_DIR, file); let buf; try { buf = fs.readFileSync(fp); } catch (e) { return; }
+  const h = gitSha(buf); if (BK.sha.get(file) === h) return;
+  const put = async (sha) => ghReq('PUT', bkPath(file), Object.assign({ message: 'Sauvegarde ' + file, content: buf.toString('base64'), branch: BK.branch }, sha ? { sha } : {}));
+  let r = await put(BK.sha.get(file));
+  if (r.status === 409 || r.status === 422) { const g = await ghReq('GET', bkPath(file) + '?ref=' + encodeURIComponent(BK.branch)); r = await put(g.status === 200 && g.body ? g.body.sha : undefined); }
+  if (r.status !== 200 && r.status !== 201) throw new Error('envoi de ' + file + ' refusé (' + r.status + ')');
+  BK.sha.set(file, r.body && r.body.content ? r.body.content.sha : h); BK.sent++;
+}
+async function bkDelete(file) {
+  let sha = BK.sha.get(file);
+  if (!sha) { const g = await ghReq('GET', bkPath(file) + '?ref=' + encodeURIComponent(BK.branch)); if (g.status !== 200 || !g.body) return; sha = g.body.sha; }
+  const r = await ghReq('DELETE', bkPath(file), { message: 'Suppression ' + file, sha, branch: BK.branch });
+  if (r.status !== 200 && r.status !== 404) throw new Error('suppression refusée (' + r.status + ')');
+  BK.sha.delete(file);
+}
+async function bkFlush() {
+  if (!BK.on || BK.busy) return; BK.busy = true; BK.lastRun = Date.now();
+  try {
+    if (!BK.sha.size && !BK.listed) { for (const x of await bkList()) BK.sha.set(x.name, x.sha); BK.listed = true; }
+    if (!(await bkIsPrivate())) { BK.err = 'Le dépôt de sauvegarde est PUBLIC : passez-le en privé (les clés d’accès y sont enregistrées). Aucun envoi.'; return; }
+    for (const f of [...BK.dirty]) { BK.dirty.delete(f); try { await bkPut(f); } catch (e) { BK.dirty.add(f); throw e; } }
+    for (const f of [...BK.del]) { BK.del.delete(f); try { await bkDelete(f); } catch (e) { BK.del.add(f); throw e; } }
+    BK.last = Date.now(); BK.err = '';
+  } catch (e) { BK.err = e.message || String(e); } finally { BK.busy = false; if (BK.dirty.size || BK.del.size) bkSoon(BK.err ? 60000 : undefined); }
+}
+/* Restauration au démarrage (disque vide) : exécutée dans un processus séparé pour rester synchrone avant le chargement des tournois */
+function bkRestoreMain() {
+  const https = require('https'), http = require('http'), fs = require('fs'), path = require('path'), E = process.env;
+  const repo = E.BACKUP_GITHUB_REPO, token = E.BACKUP_GITHUB_TOKEN, br = E.BACKUP_BRANCH || 'main', dir = (E.BACKUP_DIR || 'sauvegardes').replace(/^\/+|\/+$/g, ''), api = (E.BACKUP_API || 'https://api.github.com').replace(/\/+$/, ''), dd = E.DATA_DIR;
+  const get = (p, raw) => new Promise((res, rej) => { const u = new URL(api + p); const q = (u.protocol === 'http:' ? http : https).request({ hostname: u.hostname, port: u.port || (u.protocol === 'http:' ? 80 : 443), path: u.pathname + u.search, timeout: 20000, headers: { Authorization: 'Bearer ' + token, 'User-Agent': 'tournoi-pro-backup', Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json' } }, (r) => { const c = []; r.on('data', (d) => c.push(d)); r.on('end', () => res({ s: r.statusCode, b: Buffer.concat(c) })); }); q.on('timeout', () => q.destroy(new Error('délai'))); q.on('error', rej); q.end(); });
+  (async () => {
+    const l = await get('/repos/' + repo + '/contents/' + dir + '?ref=' + encodeURIComponent(br));
+    if (l.s !== 200) { console.log('Restauration GitHub : rien à restaurer (' + l.s + ')'); return; }
+    let n = 0;
+    for (const x of JSON.parse(l.b.toString('utf8'))) {
+      if (x.type !== 'file' || !/^(tournoi|evenement)_[A-Za-z0-9]+\.json$|^vapid\.json$/.test(x.name)) continue;
+      const f = path.join(dd, x.name); if (fs.existsSync(f)) continue;
+      const g = await get('/repos/' + repo + '/contents/' + dir + '/' + x.name + '?ref=' + encodeURIComponent(br), true);
+      if (g.s === 200) { fs.writeFileSync(f, g.b); n++; }
+    }
+    console.log('Restauration GitHub : ' + n + ' fichier(s) remis en place');
+  })().then(() => process.exit(0)).catch((e) => { console.log('Restauration GitHub impossible : ' + e.message); process.exit(0); });
+}
+if (BK.on) {
+  let empty = true; try { empty = !fs.readdirSync(DATA_DIR).some((f) => /^tournoi_[A-Za-z0-9]+\.json$/.test(f)); } catch (e) { /* */ }
+  if (empty) { try { require('child_process').execFileSync(process.execPath, ['-e', '(' + bkRestoreMain.toString() + ')()'], { env: Object.assign({}, process.env, { DATA_DIR }), stdio: 'inherit', timeout: 60000 }); } catch (e) { console.log('Restauration GitHub interrompue :', e.message); } }
+}
+
 /* ---------- Stockage ---------- */
 // t.keys : clés d'animateurs / arbitres · t.inbox : inscriptions · t.reports : scores saisis par les capitaines · t.social : pronostics, votes, photos
 function mkT(id, token, state, rev, o) {
   o = o || {};
-  return { id, token, state, rev: rev || 1, updated: o.updated || Date.now(), clients: new Set(), timer: null,
-    keys: o.keys || [], inbox: o.inbox || [], reports: o.reports || {}, social: o.social || { preds: {}, votes: {}, photos: [] }, push: o.push || {}, lastEv: null };
+  const t = { id, token, state, rev: rev || 1, updated: o.updated || Date.now(), clients: new Set(), timer: null,
+    keys: o.keys || [], inbox: o.inbox || [], reports: o.reports || {}, social: o.social || { preds: {}, votes: {}, photos: [] }, push: o.push || {}, log: o.log || [], pin: o.pin || '', lastEv: (state && state.event && state.event.id) || '' };
+  ensureCodes(t); return t;
 }
 const T = new Map(); // id -> { id, token, state, rev, clients:Set, updated, timer }
+const CODE_ALPHA = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // sans I, L, O, 0, 1 (confusions)
+const mkCode = (n) => Array.from(crypto.randomBytes(n), (b) => CODE_ALPHA[b % CODE_ALPHA.length]).join('');
+const normCode = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const capCode = (t, teamId) => Array.from(crypto.createHmac('sha256', t.token).update('capcode:' + teamId).digest().subarray(0, 5), (b) => CODE_ALPHA[b % CODE_ALPHA.length]).join('');
+function ensureCodes(t) {
+  if (!/^[A-Z2-9]{8}$/.test(t.pin || '')) t.pin = mkCode(8);
+  const used = new Set();
+  (t.keys || []).forEach((k) => { if (!/^[A-Z2-9]{5}$/.test(k.code || '') || used.has(k.code)) { do { k.code = mkCode(5); } while (used.has(k.code)); } used.add(k.code); });
+}
 const ID_RE = /^[A-Za-z0-9]{4,12}$/;
 const TOKEN_RE = /^[A-Za-z0-9]{10,64}$/;
 
@@ -58,7 +158,7 @@ function save(t, now) {
     t.timer = null;
     const file = path.join(DATA_DIR, 'tournoi_' + t.id + '.json');
     const tmp = file + '.tmp';
-    try { fs.writeFileSync(tmp, JSON.stringify({ id: t.id, token: t.token, state: t.state, rev: t.rev, updated: t.updated, keys: t.keys, inbox: t.inbox, reports: t.reports, social: t.social, push: t.push })); fs.renameSync(tmp, file); } catch (e) { /* disque indisponible : on garde en mémoire */ }
+    try { fs.writeFileSync(tmp, JSON.stringify({ id: t.id, token: t.token, state: t.state, rev: t.rev, updated: t.updated, keys: t.keys, inbox: t.inbox, reports: t.reports, social: t.social, push: t.push, log: t.log, pin: t.pin })); fs.renameSync(tmp, file); bkMark('tournoi_' + t.id + '.json'); } catch (e) { /* disque indisponible : on garde en mémoire */ }
   };
   if (now) { if (t.timer) clearTimeout(t.timer); return write(); }
   if (!t.timer) t.timer = setTimeout(write, 800);
@@ -106,25 +206,125 @@ function lanUrls() {
   return out;
 }
 
-function sendAsset(res, rel) {
+const ACACHE = new Map(); // fichier statique → { stamp, body, gz, etag }
+function sendAsset(res, rel, req) {
   rel = rel.replace(/^\/+/, '');
   if (!PUBLIC_RE.test(rel) || NOT_PUBLIC.has(rel)) { res.writeHead(404); return res.end('Introuvable'); }
-  let body, ext = path.extname(rel).toLowerCase();
-  if (ASSETS) { if (!(rel in ASSETS)) { res.writeHead(404); return res.end('Introuvable'); } body = Buffer.from(ASSETS[rel]); }
+  const ext = path.extname(rel).toLowerCase();
+  let stamp, load;
+  if (ASSETS) { if (!(rel in ASSETS)) { res.writeHead(404); return res.end('Introuvable'); } stamp = 'a'; load = () => Buffer.from(ASSETS[rel]); }
   else {
-    const file = path.normalize(path.join(PUB, rel));
-    if (!file.startsWith(PUB + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end('Introuvable'); }
-    body = fs.readFileSync(file);
+    const file = path.normalize(path.join(PUB, rel)); let stt;
+    try { stt = fs.statSync(file); } catch (e) { res.writeHead(404); return res.end('Introuvable'); }
+    if (!file.startsWith(PUB + path.sep) || stt.isDirectory()) { res.writeHead(404); return res.end('Introuvable'); }
+    stamp = stt.mtimeMs + ':' + stt.size; load = () => fs.readFileSync(file);
   }
-  res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
-  res.end(body);
+  let c = ACACHE.get(rel);
+  if (!c || c.stamp !== stamp) {
+    const body = load(), textual = /\.(html|css|js|webmanifest)$/.test(rel);
+    c = { stamp, body, gz: textual && body.length > 600 ? require('zlib').gzipSync(body, { level: 9 }) : null, etag: '"' + crypto.createHash('sha1').update(body).digest('hex').slice(0, 16) + '"' };
+    ACACHE.set(rel, c);
+  }
+  const h = { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache', ETag: c.etag, Vary: 'Accept-Encoding' };
+  if (req && req.headers['if-none-match'] === c.etag) { res.writeHead(304, h); return res.end(); }
+  if (c.gz && req && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) { h['Content-Encoding'] = 'gzip'; h['Content-Length'] = c.gz.length; res.writeHead(200, h); return res.end(c.gz); }
+  h['Content-Length'] = c.body.length; res.writeHead(200, h); res.end(c.body);
 }
 
-const PAGES = { c: 'control.html', d: 'display.html', w: 'watch.html', r: 'report.html', a: 'referee.html', k: 'captain.html', i: 'register.html', f: 'field.html', p: 'print.html' };
+const PAGES = { e: 'event.html', c: 'control.html', d: 'display.html', w: 'watch.html', r: 'report.html', a: 'referee.html', k: 'captain.html', i: 'register.html', f: 'field.html', p: 'print.html' };
+
+// Nettoyage : tournois inactifs depuis plus de 120 jours
+function purgeOld() {
+  const lim = Date.now() - 120 * 864e5;
+  for (const [id, t] of T) if ((t.updated || 0) < lim && !t.clients.size) { T.delete(id); try { fs.unlinkSync(path.join(DATA_DIR, 'tournoi_' + id + '.json')); } catch (e) { /* */ } bkRemove('tournoi_' + id + '.json'); }
+}
+setInterval(purgeOld, 6 * 3600e3).unref(); setTimeout(purgeOld, 5000).unref();
+const saneState = (st) => Array.isArray(st.teams || []) && (st.teams || []).length <= 256 && (st.matches || []).length <= 4000 && (st.ties || []).length <= 800 && (st.announcements || []).length <= 200 && (st.feed || []).length <= 200 && (st.history || []).length <= 200 && (st.wall || []).length <= 200;
+
+
+/* ---------- Événements multi-catégories (U9, U10, U11…) ---------- */
+const EV = new Map();
+(function () {
+  try { for (const f of fs.readdirSync(DATA_DIR)) { if (!/^evenement_[A-Za-z0-9]+\.json$/.test(f)) continue; try { const o = JSON.parse(fs.readFileSync(path.join(DATA_DIR, f), 'utf8')); if (o.id) EV.set(o.id, o); } catch (e) { /* */ } } } catch (e) { /* */ }
+})();
+const saveEv = (e) => { try { const f = path.join(DATA_DIR, 'evenement_' + e.id + '.json'); fs.writeFileSync(f + '.tmp', JSON.stringify(e)); fs.renameSync(f + '.tmp', f); bkMark('evenement_' + e.id + '.json'); } catch (x) { /* */ } };
+function addCategory(ev, label, state) {
+  const id = newId(), token = crypto.randomBytes(12).toString('hex');
+  state.id = id; state.meta = state.meta || {}; state.meta.event = ev.id; state.meta.category = label;
+  const t = mkT(id, token, state, 1); T.set(id, t); save(t, true);
+  const c = { tid: id, token, label }; ev.cats.push(c); return c;
+}
+function eventView(ev, admin) {
+  return { id: ev.id, name: ev.name, cats: ev.cats.map((c) => {
+    const t = T.get(c.tid); if (!t) return null; const S = t.state;
+    const ms = S.matches.filter((m) => !m.bye && m.a && m.b);
+    const row = (m) => ({ id: m.id, t: m.t, field: m.field, fieldName: TP.fieldName(S, m.field), a: TP.sideName(S, m, 'a'), b: TP.sideName(S, m, 'b'), sc: m.status === 'scheduled' ? null : TP.effScore(m, S) });
+    return Object.assign({ tid: c.tid, label: c.label, name: S.meta.name, stage: TP.stage(S), teams: S.teams.length, accent: S.meta.accent, regOpen: !!(S.settings.regOpen && S.phase === 'setup'),
+      live: ms.filter((m) => m.status === 'live').map(row), next: ms.filter((m) => m.status === 'scheduled').sort(TP.sortByTime).slice(0, 4).map(row), done: ms.filter((m) => m.status === 'done').length, total: ms.length }, admin ? { token: c.token } : {});
+  }).filter(Boolean) };
+}
+async function eventApi(req, res, u) {
+  const p = u.pathname, method = req.method;
+  if (p === '/api/event' && method === 'POST') {
+    if (limited(req, 'event', 6, 3600e3)) return json(res, { error: 'Trop de créations, réessayez plus tard.' }, 429);
+    if (EV.size >= 500 || T.size >= 2000) return json(res, { error: 'Serveur plein.' }, 503);
+    const b = await readBody(req), name = clean(b.name, 60) || 'Mon événement';
+    const sts = Array.isArray(b.states) ? b.states.slice(0, 12) : [];
+    if (!sts.length || !sts.every((x) => x && typeof x.label === 'string' && x.state && typeof x.state === 'object' && saneState(x.state))) return json(res, { error: 'catégories invalides' }, 400);
+    let id; do { id = newId(); } while (EV.has(id) || T.has(id));
+    const ev = { id, token: crypto.randomBytes(12).toString('hex'), name, cats: [], created: Date.now() };
+    sts.forEach((x) => addCategory(ev, clean(x.label, 30) || 'Catégorie', x.state));
+    EV.set(id, ev); saveEv(ev);
+    return json(res, { id, token: ev.token, cats: ev.cats });
+  }
+  const m = /^\/api\/event\/([A-Za-z0-9]+)(?:\/(cat|apply))?$/.exec(p);
+  if (!m) return json(res, { error: 'introuvable' }, 404);
+  const ev = EV.get(m[1]); if (!ev) return json(res, { error: 'Événement introuvable' }, 404);
+  const key = req.headers['x-token'] || '', admin = TOKEN_RE.test(key) && safeEq(ev.token, key);
+  if (m[2] === 'apply' && method === 'POST') {
+    if (!admin) return json(res, { error: 'clé refusée' }, 403);
+    const b = await readBody(req), g = b.settings || {}, mt = b.meta || {}, th = clean(b.theme, 20);
+    const hhmm = (v, d) => (/^\d{1,2}:\d{2}$/.test(String(v)) ? String(v) : d);
+    const num = (v, lo, hi, d) => { v = parseInt(v, 10); return isNaN(v) ? d : Math.min(hi, Math.max(lo, v)); };
+    const fields = Array.isArray(g.fields) ? g.fields.map((x) => clean(x, 30)).filter(Boolean).slice(0, 12) : null;
+    let n = 0;
+    ev.cats.forEach((c) => {
+      const t = T.get(c.tid); if (!t) return;
+      commit(t, (S) => {
+        if (g.startTime != null) S.settings.startTime = hhmm(g.startTime, S.settings.startTime);
+        if (g.lunchStart != null) S.settings.lunchStart = hhmm(g.lunchStart, S.settings.lunchStart);
+        if (g.matchMin != null) S.settings.matchMin = num(g.matchMin, 1, 240, S.settings.matchMin);
+        if (g.breakMin != null) S.settings.breakMin = num(g.breakMin, 0, 120, S.settings.breakMin);
+        if (g.lunchMin != null) S.settings.lunchMin = num(g.lunchMin, 0, 240, S.settings.lunchMin);
+        if (g.date != null) S.settings.date = clean(g.date, 10);
+        if (fields && fields.length) S.settings.fields = fields.slice();
+        if (mt.location != null) S.meta.location = clean(mt.location, 60);
+        if (mt.organizer != null) S.meta.organizer = clean(mt.organizer, 60);
+        if (/^#[0-9a-fA-F]{6}$/.test(mt.accent || '')) S.meta.accent = mt.accent;
+        if (th) { S.display.theme = th; S.public.theme = th; }
+        if (Array.isArray(b.sponsors)) S.display.sponsors = b.sponsors.map((x) => clean(x, 40000)).filter((x) => x && (!/^(https?:|data:)/.test(x) || TP.safeLogo(x) || !/^(https?:|data:)/.test(x))).slice(0, 30);
+        if (b.sponsorBand != null) S.display.sponsorBand = !!b.sponsorBand;
+        if (S.phase !== 'setup' && S.matches.some((x) => x.status === 'scheduled')) TP.reschedule(S, TP.parseT(S.settings.startTime));
+      }, 'event'); n++;
+    });
+    return json(res, { ok: true, applied: n });
+  }
+  if (m[2] === 'cat' && method === 'POST') {
+    if (!admin) return json(res, { error: 'clé refusée' }, 403);
+    if (ev.cats.length >= 12) return json(res, { error: 'Maximum 12 catégories.' }, 400);
+    const b = await readBody(req);
+    if (!b.state || !saneState(b.state)) return json(res, { error: 'état invalide' }, 400);
+    const c = addCategory(ev, clean(b.label, 30) || 'Catégorie', b.state); saveEv(ev);
+    return json(res, { cat: c });
+  }
+  if (method === 'GET') return json(res, Object.assign({ admin }, eventView(ev, admin)));
+  return json(res, { error: 'introuvable' }, 404);
+}
 
 /* ---------- API ---------- */
 async function api(req, res, u) {
   const p = u.pathname, method = req.method;
+  if (p === '/api/event' || p.startsWith('/api/event/')) return eventApi(req, res, u);
   if (p === '/api/health') return json(res, { ok: true, tournaments: T.size, up: Math.round(process.uptime()) });
   if (p === '/api/push/key') return json(res, { key: VAPID.pub });
   if (p === '/api/push/pending') {
@@ -135,11 +335,26 @@ async function api(req, res, u) {
   if (p === '/api/info') return json(res, { lan: lanUrls(), port: PORT });
 
   if (p === '/api/create' && method === 'POST') {
+    if (limited(req, 'create', 12, 3600e3)) return json(res, { error: 'Trop de créations, réessayez plus tard.' }, 429);
+    if (T.size >= 2000) return json(res, { error: 'Serveur plein.' }, 503);
     const body = await readBody(req);
     if (!body.state || typeof body.state !== 'object') return json(res, { error: 'état manquant' }, 400);
+    if (!saneState(body.state)) return json(res, { error: 'état trop volumineux ou invalide' }, 400);
     const id = newId(), token = crypto.randomBytes(12).toString('hex');
     body.state.id = id;
     const t = mkT(id, token, body.state, 1);
+    T.set(id, t); save(t, true);
+    return json(res, { id, token });
+  }
+
+  if (p === '/api/import' && method === 'POST') { // restauration d'une sauvegarde complète (nouveau tournoi, mêmes clés d'accès)
+    if (limited(req, 'create', 12, 3600e3)) return json(res, { error: 'Trop de créations, réessayez plus tard.' }, 429);
+    if (T.size >= 2000) return json(res, { error: 'Serveur plein.' }, 503);
+    const b = await readBody(req), st = b.format === 'tournoi-pro' ? b.state : b;
+    if (!st || typeof st !== 'object' || !Array.isArray(st.matches) || !st.settings || !saneState(st)) return json(res, { error: 'fichier invalide ou trop volumineux' }, 400);
+    const id = newId(), token = crypto.randomBytes(12).toString('hex'), full = b.format === 'tournoi-pro';
+    st.id = id; st.meta = st.meta || {}; delete st.event; delete st.meta.event;
+    const t = mkT(id, token, st, 1, full ? { keys: Array.isArray(b.keys) ? b.keys.filter((k) => k && TOKEN_RE.test(k.key || '') && ['admin', 'ref'].includes(k.role)).slice(0, 200) : [], inbox: Array.isArray(b.inbox) ? b.inbox.slice(0, 500) : [], reports: b.reports && typeof b.reports === 'object' ? b.reports : {}, social: b.social && b.social.preds ? b.social : undefined, log: Array.isArray(b.log) ? b.log.slice(-400) : [] } : {});
     T.set(id, t); save(t, true);
     return json(res, { id, token });
   }
@@ -157,12 +372,14 @@ async function api(req, res, u) {
 
   if (m[2]) { // flux temps réel
     if (!t || method !== 'GET') return json(res, { error: 'tournoi introuvable' }, 404);
+    if (t.clients.size >= 600) return json(res, { error: 'Trop de connexions' }, 503);
     const role = ['control', 'display', 'watch', 'preview', 'field', 'referee'].includes(u.searchParams.get('role')) ? u.searchParams.get('role') : 'watch';
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.write('retry: 2000\n\n');
     const c = { res, role };
     t.clients.add(c);
     send(res, 'state', { rev: t.rev, state: t.state, serverTime: Date.now(), presence: presence(t) });
+    if (t.state.meta.closed && role !== 'control' && role !== 'display') { setTimeout(() => { try { res.end(); } catch (e) { /* */ } t.clients.delete(c); }, 300); return; }
     const hb = setInterval(() => { try { res.write(': ♥\n\n'); } catch (e) { /* fermé */ } }, 15000);
     req.on('close', () => { clearInterval(hb); t.clients.delete(c); schedulePresence(t); });
     schedulePresence(t);
@@ -179,8 +396,8 @@ async function api(req, res, u) {
     const token = req.headers['x-token'] || '';
     if (!TOKEN_RE.test(token)) return json(res, { error: 'clé invalide' }, 401);
     const state = await readBody(req);
-    if (!state || typeof state !== 'object' || !Array.isArray(state.matches) || !state.settings) return json(res, { error: 'état invalide' }, 400);
-    state.id = id;
+    if (!state || typeof state !== 'object' || !Array.isArray(state.matches) || !state.settings || !saneState(state)) return json(res, { error: 'état invalide ou trop volumineux' }, 400);
+    state.id = id; state.meta = state.meta || {};
     if (!t) { // recréation (serveur redémarré sans disque persistant) : le contrôle renvoie sa copie locale
       const nt = mkT(id, token, state, 1);
       T.set(id, nt); save(nt);
@@ -188,12 +405,16 @@ async function api(req, res, u) {
     }
     const who = authOf(t, token);
     if (!who || (who.role !== 'full' && who.role !== 'admin')) return json(res, { error: 'clé refusée' }, 403);
+    if (who.role !== 'full') state.meta.closed = t.state.meta.closed || 0;
+    const wasClosed = !!t.state.meta.closed;
     const patch = TP.diff(t.state, state);
     if (!patch) return json(res, { rev: t.rev });
+    logDiff(t, t.state, state, who.role === 'full' ? 'Animateur' : 'Co-animateur' + (who.label ? ' ' + who.label : ''));
     const base = t.rev;
     t.rev++; t.state = state; t.updated = Date.now();
     broadcast(t, 'patch', { base, rev: t.rev, patch, by: req.headers['x-client'] || '', serverTime: Date.now() });
     save(t); pushCheck(t);
+    if (!wasClosed && state.meta.closed) { t.push = {}; t.callSent = {}; setTimeout(() => { for (const c of [...t.clients]) if (c.role !== 'control' && c.role !== 'display') { try { c.res.end(); } catch (e) { /* */ } t.clients.delete(c); } schedulePresence(t); }, 900); }
     return json(res, { rev: t.rev });
   }
 
@@ -204,6 +425,7 @@ async function api(req, res, u) {
     for (const c of t.clients) { try { c.res.end(); } catch (e) { /* */ } }
     T.delete(id);
     try { fs.unlinkSync(path.join(DATA_DIR, 'tournoi_' + id + '.json')); } catch (e) { /* */ }
+    bkRemove('tournoi_' + id + '.json');
     return json(res, { ok: true });
   }
   return json(res, { error: 'méthode non supportée' }, 405);
@@ -224,6 +446,8 @@ let VAPID = null;
   }
 })();
 const sha = (x) => crypto.createHash('sha256').update(String(x)).digest('hex');
+const PUSH_HOSTS = ['fcm.googleapis.com', 'push.services.mozilla.com', 'notify.windows.com', 'push.apple.com'];
+const PUSH_OK = (e) => { try { const u = new URL(e); return u.protocol === 'https:' && e.length <= 600 && !u.port && !u.username && PUSH_HOSTS.some((h) => u.hostname === h || u.hostname.endsWith('.' + h)); } catch (x) { return false; } };
 const pendingPush = new Map(); // hash -> [{title, body, url}]
 function vapidHeader(aud) {
   const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
@@ -244,8 +468,8 @@ function sendPush(t, h, p) {
 function pushCheck(t) {
   const ev = t.state.event;
   if (!ev || ev.id === t.lastEv) return;
-  const first = t.lastEv === null; t.lastEv = ev.id;
-  if (first || !['goal', 'end', 'start', 'card'].includes(ev.type) || Date.now() - ev.ts > 20000) return;
+  t.lastEv = ev.id;
+  if (!['goal', 'end', 'start', 'card', 'callup'].includes(ev.type) || Date.now() - ev.ts > 20000) return;
   const m = TP.match(t.state, ev.matchId); if (!m) return;
   for (const [h, p] of Object.entries(t.push)) {
     if (!(p.teams || []).some((x) => x === m.a || x === m.b)) continue;
@@ -254,22 +478,53 @@ function pushCheck(t) {
   }
 }
 
+/* ---------- Appel des équipes : le prochain match approche ---------- */
+setInterval(() => {
+  const now = Date.now();
+  for (const t of T.values()) {
+    const S = t.state; if (!S.settings.callUpOn || S.phase === 'setup' || !S.matches.some((m) => m.status === 'live')) continue;
+    t.callSent = t.callSent || {};
+    TP.callUps(S, now, null).forEach((c) => {
+      if (t.callSent[c.mid]) return; t.callSent[c.mid] = 1;
+      commit(t, (next) => TP.act.callup(next, c.mid, now), 'srv');
+    });
+  }
+}, 10000).unref();
+
 /* ---------- Rôles, clés, actions ---------- */
 function authOf(t, key) {
   if (!key || !TOKEN_RE.test(key)) return null;
   if (safeEq(t.token, key)) return { role: 'full' };
+  if (t.state.meta && t.state.meta.closed) return null; // tournoi clôturé : seul le propriétaire garde la main
   const k = t.keys.find((x) => safeEq(x.key, key));
   return k ? { role: k.role, field: k.field, label: k.label } : null;
 }
 const capKey = (t, teamId) => crypto.createHmac('sha256', t.token).update('cap:' + teamId).digest('hex').slice(0, 12);
 
 // Applique une modification à une copie de l'état, puis diffuse les différences (comme si le contrôle l'avait envoyée)
-function commit(t, fn, by) {
+/* Journal des modifications : qui a changé quel score / statut de match */
+function logDiff(t, prev, next, label) {
+  if (!label) return;
+  const add = (txt, mid) => { t.log.push({ ts: Date.now(), by: label, txt, mid: mid || null }); };
+  const nm = (S, m) => TP.sideName(S, m, 'a') + ' – ' + TP.sideName(S, m, 'b');
+  const before = new Map((prev.matches || []).map((m) => [m.id, m]));
+  (next.matches || []).forEach((m) => {
+    const o = before.get(m.id); if (!o || m.bye) return;
+    const sn = TP.effScore(m, next), so = TP.effScore(o, prev);
+    if (o.status !== m.status) add(`${nm(next, m)} : ${{ live: 'match démarré', done: 'match terminé ' + sn[0] + '–' + sn[1], scheduled: 'match remis à « à jouer »' }[m.status] || m.status}`, m.id);
+    else if (sn[0] !== so[0] || sn[1] !== so[1]) add(`${nm(next, m)} : score ${so[0]}–${so[1]} → ${sn[0]}–${sn[1]}`, m.id);
+    if (!o.forfeit && m.forfeit) add(`${nm(next, m)} : forfait`, m.id);
+    if (o.t !== m.t && o.status === 'scheduled' && m.status === 'scheduled' && !(label === 'Serveur')) add(`${nm(next, m)} : horaire ${TP.fmtT(o.t)} → ${TP.fmtT(m.t)}`, m.id);
+  });
+  if (t.log.length > 400) t.log.splice(0, t.log.length - 400);
+}
+function commit(t, fn, by, label) {
   const next = JSON.parse(JSON.stringify(t.state));
   fn(next);
   if (next.ties && next.ties.length) TP.refreshKO(next);
   const patch = TP.diff(t.state, next);
   if (!patch) return false;
+  logDiff(t, t.state, next, label || (by ? '' : 'Serveur'));
   const base = t.rev;
   t.rev++; t.state = next; t.updated = Date.now();
   broadcast(t, 'patch', { base, rev: t.rev, patch, by: by || 'srv', serverTime: Date.now() });
@@ -295,7 +550,7 @@ function doAct(next, op, b, now) {
   const m = TP.match(next, b.id);
   if (!m) return 'match introuvable';
   const A = TP.act;
-  if (op === 'start') { if (m.status !== 'scheduled') return 'déjà lancé'; A.start(next, m.id, now); }
+  if (op === 'start') { if (m.status !== 'scheduled') return 'déjà lancé'; A.start(next, m.id, now, b.nowMin != null && +b.nowMin >= 0 && +b.nowMin < 1440 ? +b.nowMin : null); }
   else if (op === 'pause') A.pause(next, m.id, now);
   else if (op === 'resume') A.resume(next, m.id, now);
   else if (op === 'nextPeriod') A.nextPeriod(next, m.id, now);
@@ -310,6 +565,9 @@ function doAct(next, op, b, now) {
     if (m.status === 'done') return 'match terminé';
     const f = b.pid ? TP.findPlayer(next, b.pid) : null;
     A.card(next, m.id, b.side === 'b' ? 'b' : 'a', b.type === 'red' ? 'red' : 'yellow', f ? f.p.name : clean(b.player, 40), now, f ? f.p.id : null);
+  } else if (op === 'sets') {
+    if (m.status === 'done') return 'match terminé';
+    A.setSets(next, m.id, b.sets);
   } else if (op === 'delEvent') A.delEvent(next, m.id, String(b.ev));
   else if (op === 'minus') {
     const side = b.side === 'b' ? 'b' : 'a';
@@ -354,6 +612,23 @@ async function subApi(req, res, u, t, name, arg) {
   const key = req.headers['x-token'] || u.searchParams.get('k') || '';
   const who = authOf(t, key);
   const isAdmin = who && (who.role === 'full' || who.role === 'admin');
+  if (S.meta.closed && ['register', 'report', 'pred', 'vote', 'photo', 'push'].includes(name) && method !== 'GET') return json(res, { error: 'Tournoi clôturé' }, 403);
+
+  if (name === 'login' && method === 'POST') { // reconnexion rapide par code court
+    const ip = limited(req, 'login:' + t.id, 12, 600e3);
+    t.lf = t.lf && Date.now() - t.lf.ts < 600e3 ? t.lf : { ts: Date.now(), n: 0 };
+    if (ip || t.lf.n > 80) return json(res, { error: 'Trop d’essais. Patientez quelques minutes.' }, 429);
+    const b = await readBody(req), c = normCode(b.code);
+    const bad = () => { t.lf.n++; return json(res, { error: 'Code inconnu. Vérifiez les caractères.' }, 403); };
+    if (c.length < 5) return bad();
+    if (c === t.pin) return json(res, { role: 'full', token: t.token });
+    if (S.meta && S.meta.closed) return json(res, { error: 'Le tournoi est clôturé.' }, 403);
+    const k = t.keys.find((x) => x.code === c);
+    if (k) return json(res, { role: k.role, key: k.key, label: k.label, field: k.field == null ? null : k.field });
+    const team = S.teams.find((x) => capCode(t, x.id) === c);
+    if (team) return json(res, { role: 'cap', team: team.id, key: capKey(t, team.id), label: team.name });
+    return bad();
+  }
 
   if (name === 'me' && method === 'GET') return who ? json(res, { role: who.role, field: who.field == null ? null : who.field, label: who.label || '' }) : json(res, { error: 'clé refusée' }, 403);
 
@@ -363,18 +638,32 @@ async function subApi(req, res, u, t, name, arg) {
     const m = TP.match(S, b.id);
     if (who.role === 'ref' && who.field != null && m && m.field !== who.field) return json(res, { error: 'Ce match n’est pas sur votre terrain.' }, 403);
     let err = null;
-    commit(t, (next) => { err = doAct(next, b.op, b, now); });
+    commit(t, (next) => { err = doAct(next, b.op, b, now); }, null, who.role === 'full' ? 'Animateur' : who.role === 'admin' ? 'Co-animateur' + (who.label ? ' ' + who.label : '') : 'Arbitre' + (who.label ? ' ' + who.label : ''));
     return err ? json(res, { error: err }, 400) : json(res, { ok: true, rev: t.rev });
+  }
+
+  if (name === 'backup') {
+    if (!who || who.role !== 'full') return json(res, { error: 'clé refusée' }, 403);
+    if (method === 'POST' && BK.on) { fs.readdirSync(DATA_DIR).forEach((f) => bkMark(f)); for (const x of T.values()) save(x, true); await bkFlush(); }
+    return json(res, { on: BK.on, repo: BK.on ? BK.repo : '', last: BK.last, err: BK.err, pending: BK.dirty.size + BK.del.size, sent: BK.sent, everyMin: BK.every, minGapSec: Math.round(BK.minGap / 1000) });
+  }
+  if (name === 'log' && method === 'GET') {
+    if (!isAdmin) return json(res, { error: 'clé refusée' }, 403);
+    return json(res, { log: t.log.slice(-250).reverse() });
+  }
+  if (name === 'export' && method === 'GET') {
+    if (!who || who.role !== 'full') return json(res, { error: 'clé refusée' }, 403);
+    return json(res, { format: 'tournoi-pro', v: 1, exported: now, state: t.state, keys: t.keys, inbox: t.inbox, reports: t.reports, social: t.social, log: t.log });
   }
 
   if (name === 'keys') {
     if (!who || who.role !== 'full') return json(res, { error: 'clé refusée' }, 403);
-    if (method === 'GET') return json(res, { keys: t.keys, captains: Object.fromEntries(S.teams.map((x) => [x.id, capKey(t, x.id)])) });
+    if (method === 'GET') return json(res, { keys: t.keys, pin: t.pin, captains: Object.fromEntries(S.teams.map((x) => [x.id, capKey(t, x.id)])), captainCodes: Object.fromEntries(S.teams.map((x) => [x.id, capCode(t, x.id)])) });
     if (method === 'POST') {
       const b = await readBody(req);
-      if (t.keys.length >= 30) return json(res, { error: 'Trop de clés.' }, 400);
+      if (t.keys.length >= 200) return json(res, { error: 'Trop de clés.' }, 400);
       const k = { key: crypto.randomBytes(8).toString('hex'), role: b.role === 'admin' ? 'admin' : 'ref', field: b.field == null || b.field === '' ? null : Math.max(0, +b.field | 0), label: clean(b.label, 30) || 'Animateur', ts: now };
-      t.keys.push(k); save(t, true);
+      t.keys.push(k); ensureCodes(t); save(t, true);
       return json(res, { key: k });
     }
     if (method === 'DELETE' && arg) { t.keys = t.keys.filter((x) => x.key !== arg); save(t, true); return json(res, { ok: true }); }
@@ -481,7 +770,7 @@ async function subApi(req, res, u, t, name, arg) {
   if (name === 'push' && method === 'POST') {
     if (limited(req, 'push' + t.id, 30, 3600e3)) return json(res, { error: 'Trop de requêtes.' }, 429);
     const b = await readBody(req), sub = b.sub;
-    if (!sub || typeof sub.endpoint !== 'string' || !/^https:\/\//.test(sub.endpoint) || sub.endpoint.length > 600) return json(res, { error: 'abonnement invalide' }, 400);
+    if (!sub || typeof sub.endpoint !== 'string' || !PUSH_OK(sub.endpoint)) return json(res, { error: 'abonnement invalide' }, 400);
     if (Object.keys(t.push).length >= 500) return json(res, { error: 'Trop d’abonnés.' }, 400);
     const h = sha(sub.endpoint);
     t.push[h] = { sub: { endpoint: sub.endpoint }, teams: (Array.isArray(b.teams) ? b.teams : []).filter((x) => typeof x === 'string').slice(0, 30) };
@@ -619,31 +908,37 @@ function icon(res, size, color) {
 }
 
 const server = http.createServer(async (req, res) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer'); res.setHeader('X-Frame-Options', 'SAMEORIGIN'); res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   try {
     const u = new URL(req.url, 'http://localhost');
     const p = u.pathname;
     if (p.startsWith('/api/')) return await api(req, res, u);
-    if (p === '/') return sendAsset(res, 'index.html');
+    if (p === '/') return sendAsset(res, 'index.html', req);
     const mm = /^\/manifest\/([A-Za-z0-9]+)\.webmanifest$/.exec(p);
     if (mm) return manifest(res, mm[1]);
     const ic = /^\/icon\/(\d{2,3})\.png$/.exec(p);
     if (ic) return icon(res, +ic[1], u.searchParams.get('c'));
-    const m = /^\/([cdwrakifp])\/([A-Za-z0-9]+)\/?$/.exec(p);
-    if (m) return sendAsset(res, PAGES[m[1]]);
+    const m = /^\/([cdwrakifpe])\/([A-Za-z0-9]+)\/?$/.exec(p);
+    if (m) return sendAsset(res, PAGES[m[1]], req);
     if (/^\/[a-z0-9]{6}$/.test(p) && T.has(p.slice(1))) { res.writeHead(302, { Location: '/w' + p }); return res.end(); } // raccourci /abc123
-    return sendAsset(res, p);
+    return sendAsset(res, p, req);
   } catch (e) {
     if (!res.headersSent) json(res, { error: e.message || 'erreur' }, e.message === 'trop gros' ? 413 : 400);
     else try { res.end(); } catch (x) { /* */ }
   }
 });
 server.keepAliveTimeout = 65000;
+if (BK.on) {
+  try { fs.readdirSync(DATA_DIR).forEach((f) => bkMark(f)); } catch (e) { /* */ }
+  setTimeout(bkFlush, 15000); setInterval(bkFlush, BK.every * 60e3).unref();
+  console.log(`  Sauvegarde GitHub active → ${BK.repo} (${BK.dir}/), après chaque saisie (groupé, ≥ ${BK.minGap / 1000} s) et toutes les ${BK.every} min`);
+}
 server.listen(PORT, () => {
   console.log(`\n  Tournoi Pro prêt  →  http://localhost:${PORT}`);
   lanUrls().forEach((u) => console.log(`  Sur le réseau local →  ${u}   (téléphones du même Wi‑Fi)`));
   console.log('');
 });
 
-function shutdown() { for (const t of T.values()) save(t, true); process.exit(0); }
+function shutdown() { for (const t of T.values()) save(t, true); if (!BK.on) process.exit(0); Promise.race([bkFlush(), new Promise((r) => setTimeout(r, 8000))]).finally(() => process.exit(0)); }
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);

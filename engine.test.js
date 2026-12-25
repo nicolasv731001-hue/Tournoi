@@ -339,4 +339,46 @@ ok('cartons affichés comme les buts, logos sûrs', () => {
   assert.ok(TP.safeLogo('https://x.fr/a.png')); assert.ok(TP.safeLogo('data:image/png;base64,AAAA'));
 });
 
+ok('prévision de fin', () => {
+  const S = TP.newState({ name: 'T', sport: 'football', format: 'groups' }); TP.demoTeams(S, 8); TP.start(S);
+  const a = TP.forecastEnd(S, Date.now(), 480), b = TP.forecastEnd(S, Date.now(), 600);
+  assert.ok(a && a.end > 480 && a.delay === 0); assert.ok(b.delay >= 60 && b.end > a.end);
+  assert.strictEqual(TP.forecastEnd(S, Date.now(), NaN), null);
+});
+
+ok('affectation des arbitres', () => {
+  const S = TP.newState({ name: 'T', sport: 'football', format: 'groups' }); TP.demoTeams(S, 8); TP.start(S);
+  S.refs = TP.parseRefList('Marie ; 1\nJean\nLuc').map((r, i) => ({ id: 'r' + i, name: r.name, field: r.field }));
+  assert.strictEqual(S.refs[0].field, 0);
+  const a = TP.assignReferees(S, 'list'); assert.strictEqual(a.missing, 0); assert.ok(Math.max(...Object.values(a.perRef)) - Math.min(...Object.values(a.perRef)) <= 1);
+  const b = TP.assignReferees(S, 'teams'); assert.strictEqual(b.missing, 0);
+  S.matches.filter((m) => m.refTeam).forEach((m) => { assert.notStrictEqual(m.refTeam, m.a); assert.notStrictEqual(m.refTeam, m.b); assert.ok(!m.ref); });
+  assert.ok(TP.refName(S, S.matches.find((m) => m.refTeam)));
+  assert.ok(TP.clearReferees(S) > 0);
+});
+
+ok('disponibilités des arbitres', () => {
+  assert.deepStrictEqual(TP.parseAvail('9h-12h, 14:30-17h'), [[540, 720], [870, 1020]]);
+  assert.deepStrictEqual(TP.parseAvail('9-12'), [[540, 720]]);
+  assert.deepStrictEqual(TP.parseAvail('12h-9h'), []);
+  const l = TP.parseRefList('Marie ; 1 ; 9h-12h\nJean ; 14h-18h\nLuc');
+  assert.strictEqual(l[0].field, 0); assert.deepStrictEqual(l[0].avail, [[540, 720]]);
+  assert.strictEqual(l[1].field, null); assert.deepStrictEqual(l[1].avail, [[840, 1080]]);
+  assert.ok(!l[2].avail);
+  assert.strictEqual(TP.fmtAvail([[540, 720]]), '9h00–12h00'.replace('9h00', '09h00'));
+  const S = TP.newState({ name: 'T', sport: 'football', format: 'groups' }); TP.demoTeams(S, 8); TP.start(S);
+  const ts = S.matches.filter((m) => m.t != null).map((m) => m.t), lo = Math.min(...ts), hi = Math.max(...ts);
+  const mid = Math.floor((lo + hi) / 2);
+  S.refs = [{ id: 'r1', name: 'Matin', field: null, avail: [[0, mid]] }, { id: 'r2', name: 'Après-midi', field: null, avail: [[mid, 1440]] }];
+  const mm = (S.settings.periods || 1) * (S.settings.periodMin || 0) || S.settings.matchMin || 15;
+  TP.assignReferees(S, 'list');
+  S.matches.filter((m) => m.ref).forEach((m) => { const r = S.refs.find((q) => q.id === m.ref); assert.ok(m.t >= r.avail[0][0] && m.t + mm <= r.avail[0][1], 'hors dispo'); });
+  // affectation manuelle + conflits
+  const m1 = S.matches.find((m) => m.t != null && !m.bye && m.t + mm <= mid), m2 = S.matches.find((m) => m.t != null && !m.bye && m.t >= mid);
+  assert.deepStrictEqual(TP.assignRef(S, m1.id, 'ref', 'r1').filter((c) => c === 'indisponible'), []);
+  assert.ok(TP.assignRef(S, m1.id, 'ref', 'r2').includes('indisponible'));
+  assert.ok(TP.assignRef(S, m2.id, 'team', m2.a).includes('joue ce match'));
+  assert.deepStrictEqual(TP.assignRef(S, m1.id, 'ref', null), []); assert.ok(!m1.ref && !m1.refTeam);
+});
+
 console.log(`\n${n} tests OK`);

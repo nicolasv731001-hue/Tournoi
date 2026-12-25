@@ -1,5 +1,5 @@
 /* Tournoi Pro — service worker : coquille hors ligne + notifications push */
-const C = 'tp-shell-v2';
+const C = 'tp-shell-v5';
 self.addEventListener('install', () => { self.skipWaiting(); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== C).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {
@@ -18,7 +18,7 @@ self.addEventListener('push', (e) => {
         const r = await fetch('/api/push/pending?e=' + h, { cache: 'no-store' }); m = await r.json();
       }
     } catch (er) { /* */ }
-    await self.registration.showNotification(m.title, { body: m.body, icon: '/icon/192.png', badge: '/icon/192.png', data: { url: m.url }, tag: 'tp-live', renotify: true, vibrate: [200, 100, 200] });
+    await self.registration.showNotification(m.title, { body: m.body, icon: '/icon/192.png', badge: '/icon/192.png', data: { url: m.url }, tag: 'tp-' + Date.now(), renotify: true, vibrate: [300, 120, 300, 120, 300], requireInteraction: /Préparez/i.test(m.title || '') });
   })());
 });
 self.addEventListener('notificationclick', (e) => {

@@ -6,3 +6,9 @@ services:
     buildCommand: echo "rien à installer"
     startCommand: node server.js
     healthCheckPath: /api/health
+    envVars:
+      # Sauvegarde automatique dans un dépôt GitHub PRIVÉ (facultatif) — voir README
+      - key: BACKUP_GITHUB_REPO
+        sync: false
+      - key: BACKUP_GITHUB_TOKEN
+        sync: false

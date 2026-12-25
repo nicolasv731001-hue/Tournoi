@@ -53,7 +53,22 @@
   }
 
   /* ============ État, historique, synchronisation ============ */
-  function persistLocal() { try { localStorage.setItem('tp_state_' + ID, JSON.stringify(S)); } catch (e) { /* quota */ } }
+  function persistLocal() {
+    try { localStorage.setItem('tp_state_' + ID, JSON.stringify(S)); } catch (e) { /* quota */ }
+    snapLocal();
+  }
+  /* Sauvegardes automatiques dans ce navigateur : une version toutes les 10 min (3 dernières) */
+  let lastSnap = 0;
+  function snapLocal(force) {
+    const t = Date.now(); if (!force && t - lastSnap < 600e3) return; lastSnap = t;
+    try {
+      const k = 'tp_snap_' + ID, l = JSON.parse(localStorage.getItem(k) || '[]'); l.push({ ts: t, state: S });
+      while (l.length > 3) l.shift();
+      try { localStorage.setItem(k, JSON.stringify(l)); } catch (e) { l.shift(); localStorage.setItem(k, JSON.stringify(l)); }
+    } catch (e) { /* quota */ }
+  }
+  const snaps = () => { try { return JSON.parse(localStorage.getItem('tp_snap_' + ID) || '[]'); } catch (e) { return []; } };
+  let logData = null, logBusy = false, bkData = null, bkBusy = false;
 
   function mutate(fn, o) {
     o = o || {};
@@ -90,11 +105,16 @@
   A.redo = () => { if (!redo.length) return; hist.push(JSON.stringify(S)); S = JSON.parse(redo.pop()); persistLocal(); scheduleSave(); render(); };
 
   /* ============ En-tête ============ */
+  const localMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
+  const isSimple = () => localStorage.getItem('tp_simple') !== '0';
+  const ADV_SEC = new Set(['pts', 'tb', 'snd', 'soc', 'menu', 'plyr', 'live', 'sw']);
   function visibleTabs() {
     const x = S.settings;
     const t = [['live', '🎙️', 'Direct'], ['teams', '👥', 'Équipes'], ['inbox', '📥', 'Demandes' + (inboxN ? `<span class="badge">${inboxN}</span>` : '')], ['settings', '⚙️', 'Paramètres'], ['matches', '📅', 'Matchs'], ['tables', '📊', 'Classements']];
     if (x.format === 'ko' || (x.format === 'groups' && x.koEnabled)) t.push(['bracket', '🏆', 'Phase finale']);
     t.push(['display', '📺', 'Affichage'], ['share', '🔗', 'Partage'], ['data', '💾', 'Données']);
+    if (started()) t.splice(t.findIndex((z) => z[0] === 'matches') + 1, 0, ['planning', '🗓️', 'Planning']);
+    if (isSimple()) return t.filter((z) => ['live', 'teams', 'matches', 'planning', 'tables', 'bracket', 'display', 'share', 'settings'].includes(z[0]) || (z[0] === 'inbox' && inboxN));
     return t;
   }
   function buildHeader() {
@@ -111,6 +131,7 @@
     $('#hTabs').innerHTML = visibleTabs().map(([k, i, l]) => `<button class="tab ${tab === k ? 'on' : ''}" data-a="tab" data-v="${k}">${i} ${l}</button>`).join('');
     document.title = S.meta.name + ' — Contrôle';
   }
+  A.toggleSimple = () => { localStorage.setItem('tp_simple', isSimple() ? '0' : '1'); if (!visibleTabs().some((z) => z[0] === tab)) tab = 'live'; buildHeader(); render(); };
   A.tab = (d) => { tab = d.v; localStorage.setItem('tp_tab', tab); window.scrollTo(0, 0); render(); };
   A.openDisplay = () => window.open('/d/' + ID, 'tp_display_' + ID);
 
@@ -227,7 +248,7 @@
       const fin = S.matches.filter((m) => m.stage === 'swiss' && m.round === S.swiss.round).every((m) => m.status === 'done');
       cta = `<button class="btn pri lg" data-a="swissNext" ${fin ? '' : 'disabled'}>➡ Générer la ronde ${S.swiss.round + 1}/${S.swiss.total}</button>`;
     }
-    return `<div class="stage"><div><h3>${esc(TP.STAGE_LABEL[st])}${S.swiss ? ` · ronde ${S.swiss.round}/${S.swiss.total}` : ''}</h3><small class="mut">${p.done}/${p.total} matchs terminés</small></div><div class="grow" style="min-width:8em"><div class="bar"><i style="width:${pct}%"></i></div></div>${cta}</div>`;
+    return `<div class="stage"><div><h3>${esc(TP.STAGE_LABEL[st])}${S.swiss ? ` · ronde ${S.swiss.round}/${S.swiss.total}` : ''}</h3><small class="mut">${p.done}/${p.total} matchs terminés</small><small class="mut" data-eta style="display:block"></small></div><div class="grow" style="min-width:8em"><div class="bar"><i style="width:${pct}%"></i></div></div>${cta}</div>`;
   }
 
   function sceneQuick() {
@@ -304,12 +325,12 @@
   const cdT = {};
   A.startM = (d) => {
     const sec = S.settings.countdownSec | 0;
-    if (cdT[d.id]) { clearTimeout(cdT[d.id]); delete cdT[d.id]; return mutate((s) => TP.act.start(s, d.id, now())); }
+    if (cdT[d.id]) { clearTimeout(cdT[d.id]); delete cdT[d.id]; return mutate((s) => TP.act.start(s, d.id, now(), localMin())); }
     if (sec > 0) {
       mutate((s) => { s.event = { id: TP.uid('e'), type: 'countdown', ts: now(), sec, matchId: d.id, title: 'Coup d’envoi dans' }; }, { noHist: true });
       UI.toast(`Compte à rebours ${sec} s… (cliquez encore pour démarrer tout de suite)`, 'ok', 3000);
-      cdT[d.id] = setTimeout(() => { delete cdT[d.id]; const m = getM(d.id); if (m && m.status === 'scheduled') mutate((s) => TP.act.start(s, d.id, now())); }, sec * 1000);
-    } else mutate((s) => TP.act.start(s, d.id, now()));
+      cdT[d.id] = setTimeout(() => { delete cdT[d.id]; const m = getM(d.id); if (m && m.status === 'scheduled') mutate((s) => TP.act.start(s, d.id, now(), localMin())); }, sec * 1000);
+    } else mutate((s) => TP.act.start(s, d.id, now(), localMin()));
   };
   A.pause = (d) => mutate((s) => TP.act.pause(s, d.id, now()));
   A.resume = (d) => mutate((s) => TP.act.resume(s, d.id, now()));
@@ -395,25 +416,60 @@
     return `<h2 class="sec">👥 Équipes <small class="mut">${S.teams.length} inscrite(s)</small></h2>
     ${lock ? '<div class="lockn" style="border-radius:10px;margin-bottom:.8em">Le tournoi est lancé : vous pouvez renommer les équipes et changer leurs couleurs, mais plus en ajouter ni en retirer. Pour repartir de zéro : onglet Données → Réinitialiser.</div>' : ''}
     ${lock ? '' : `<div class="card"><div class="row nw"><input type="text" id="newTeam" placeholder="Nom de l’équipe puis Entrée" maxlength="40" autocomplete="off"><button class="btn pri" data-a="addTeam">+ Ajouter</button></div>
-      <details style="margin-top:.7em"><summary class="mut" style="cursor:pointer">Coller une liste d’équipes</summary><textarea id="bulk" rows="5" placeholder="Une équipe par ligne (ou séparées par des virgules)" style="margin:.5em 0"></textarea><button class="btn" data-a="bulkTeams">Ajouter la liste</button></details>
+      <details style="margin-top:.7em"><summary class="mut" style="cursor:pointer">Importer une liste d’équipes (coller, fichier, photo)</summary><div class="row" style="gap:.4rem;flex-wrap:wrap;margin:.5em 0"><label class="btn sm" style="cursor:pointer">📄 Fichier (.csv, .txt)<input type="file" accept=".csv,.txt,.tsv,text/plain,text/csv" data-impfile hidden></label><label class="btn sm" style="cursor:pointer">📷 Photo d’une liste<input type="file" accept="image/*" data-impphoto hidden></label></div><textarea id="bulk" rows="6" placeholder="Une équipe par ligne (ou séparées par des virgules). Un fichier ou une photo remplit cette zone : vérifiez avant d’ajouter." style="margin:.5em 0"></textarea><button class="btn" data-a="bulkTeams">Ajouter la liste</button></details>
       <div class="row" style="margin-top:.7em"><button class="btn sm" data-a="demo">+ 8 équipes de démo</button><button class="btn sm" data-a="shuffleSeeds" ${S.teams.length < 2 ? 'disabled' : ''}>🎲 Tirer les têtes de série au sort</button><button class="btn sm ghost" data-a="clearSeeds">Effacer les séries</button></div></div>`}
     <div class="card" style="margin-top:1em"><div class="trow h"><span></span><span>Équipe</span><span class="shortc">Code</span><span>Série</span><span>${manual ? 'Poule' : ''}</span><span></span></div>${rows || '<div class="empty">Aucune équipe pour l’instant.</div>'}</div>
-    ${S.teams.length ? `<h2 class="sec">🧑‍🤝‍🧑 Joueurs <small class="mut">un par ligne : « 10 Nom » — modifiable pendant le tournoi</small></h2><div class="grid g2">${S.teams.map((t) => `<div class="card"><h3>${UI.tm(S, t.id)}</h3>${logoCtl(t)}<textarea data-pl="${t.id}" rows="5" placeholder="10 Martin&#10;7 Durand">${esc((t.players || []).map((p) => (p.num != null ? p.num + ' ' : '') + p.name).join('\n'))}</textarea>${S.settings.suspensions && started() ? (TP.suspensions(S, t.id, null).length ? `<small style="color:var(--bad)">Suspendus : ${TP.suspensions(S, t.id, null).map((x) => esc(x.name)).join(', ')}</small>` : '') : ''}</div>`).join('')}</div>` : ''}`;
+    ${S.teams.length ? checkinCard() : ''}
+    ${S.teams.length ? `<h2 class="sec">🧑‍🤝‍🧑 Joueurs <small class="mut">un par ligne : « 10 Nom » — ajoutez (G) pour un gardien : « 1 Paul (G) »</small></h2><div class="grid g2">${S.teams.map((t) => `<div class="card"><h3>${UI.tm(S, t.id)}</h3>${logoCtl(t)}<textarea data-pl="${t.id}" rows="5" placeholder="10 Martin&#10;7 Durand">${esc((t.players || []).map((p) => (p.num != null ? p.num + ' ' : '') + p.name + (p.gk ? ' (G)' : '')).join('\n'))}</textarea>${S.settings.suspensions && started() ? (TP.suspensions(S, t.id, null).length ? `<small style="color:var(--bad)">Suspendus : ${TP.suspensions(S, t.id, null).map((x) => esc(x.name)).join(', ')}</small>` : '') : ''}</div>`).join('')}</div>` : ''}`;
   }
+
+  function checkinCard() {
+    const n = S.teams.filter((t) => t.present).length;
+    return `<h2 class="sec">✅ Arrivée des équipes <small class="mut">${n}/${S.teams.length} présente(s)</small></h2><div class="card"><div class="follow" style="display:flex;flex-wrap:wrap;gap:.4rem">${S.teams.map((t) => `<button class="btn sm ${t.present ? 'ok' : ''}" data-a="checkin" data-id="${t.id}">${t.present ? '✅' : '⏳'} ${esc(t.name)}</button>`).join('')}</div><div class="row" style="margin-top:.6em;gap:.4rem"><button class="btn sm" data-a="checkAll">Tout le monde est arrivé</button><button class="btn sm ghost" data-a="checkNone">Tout remettre en attente</button></div><small class="mut">Touchez une équipe quand elle se présente. Les équipes absentes sont signalées sur les matchs à venir.</small></div>`;
+  }
+  A.checkin = (d) => mutate((s) => { const t = TP.team(s, d.id); t.present = t.present ? 0 : Date.now(); });
+  A.checkAll = () => mutate((s) => s.teams.forEach((t) => { if (!t.present) t.present = Date.now(); }));
+  A.checkNone = () => mutate((s) => s.teams.forEach((t) => { t.present = 0; }));
+  function parseTeamList(txt) {
+    const out = [], seen = new Set();
+    String(txt).split(/\r?\n/).forEach((line, i) => {
+      let v = line.split(/[;\t]/)[0].trim().replace(/^["']|["']$/g, '').replace(/^\d+\s*[.)\-–]\s+/, '').trim();
+      if (!v || (i === 0 && /^(équipes?|equipes?|teams?|nom|name|clubs?)$/i.test(v))) return;
+      v.split(/\s*,\s*(?=[^\d])/).forEach((x) => { x = x.trim().slice(0, 40); if (x && !seen.has(x.toLowerCase())) { seen.add(x.toLowerCase()); out.push(x); } });
+    });
+    return out;
+  }
+  document.addEventListener('change', async (e) => {
+    const t = e.target; if (!t.dataset) return;
+    if (t.dataset.impfile != null && t.files[0]) {
+      const f = t.files[0]; if (f.size > 500000) return UI.toast('Fichier trop gros', 'warn');
+      const txt = await f.text(); const l = parseTeamList(txt); $('#bulk').value = l.join('\n'); UI.toast(`${l.length} équipe(s) lues : vérifiez puis cliquez sur « Ajouter la liste »`, 'ok', 5000); t.value = '';
+    }
+    if (t.dataset.impphoto != null && t.files[0]) {
+      const f = t.files[0]; UI.toast('Lecture de la photo en cours…', 'info', 4000);
+      try {
+        if (!window.Tesseract) await new Promise((ok, ko) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js'; s.onload = ok; s.onerror = ko; document.head.appendChild(s); });
+        const r = await window.Tesseract.recognize(f, 'fra');
+        const l = parseTeamList(r.data.text); $('#bulk').value = l.join('\n');
+        UI.toast(l.length ? `${l.length} ligne(s) lues. Relisez et corrigez avant d’ajouter.` : 'Aucun texte reconnu : essayez une photo plus nette, bien cadrée.', l.length ? 'ok' : 'warn', 6000);
+      } catch (x) { UI.toast('Lecture de photo impossible (connexion ?). Utilisez le collage ou un fichier.', 'warn', 6000); }
+      t.value = '';
+    }
+  });
   function logoCtl(t) {
     const lg = TP.safeLogo(t.logo);
     return `<div class="row" style="margin-bottom:.5em;flex-wrap:wrap;gap:.4em">${lg ? `<img src="${esc(lg)}" alt="" style="height:2.4em;width:2.4em;object-fit:contain;border-radius:6px;background:#fff2">` : '<span class="mut">Pas de logo</span>'}<label class="btn sm" style="cursor:pointer">🖼 Logo…<input type="file" accept="image/*" data-logo="${t.id}" hidden></label><button class="btn sm ghost" data-a="logoUrl" data-id="${t.id}">🔗 Adresse</button>${lg ? `<button class="btn sm ghost" data-a="logoDel" data-id="${t.id}">✕</button>` : ''}</div>`;
   }
-  function shrinkLogo(file) {
+  function shrinkLogo(file, base, maxLen) {
     return new Promise((res, rej) => {
       const img = new Image(), u = URL.createObjectURL(file);
       img.onload = () => {
-        let size = 128, out = '';
+        let size = base || 128, out = '';
         for (let i = 0; i < 3; i++) {
           const k = Math.min(1, size / Math.max(img.width, img.height)), c = document.createElement('canvas');
           c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k)); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
           out = c.toDataURL('image/webp', 0.85); if (!/^data:image\/webp/.test(out)) out = c.toDataURL('image/png');
-          if (out.length < 40000) break; size = Math.round(size * 0.7);
+          if (out.length < (maxLen || 40000)) break; size = Math.round(size * 0.7);
         }
         URL.revokeObjectURL(u); res(out);
       };
@@ -436,7 +492,7 @@
   A.clearSeeds = () => mutate((s) => s.teams.forEach((t) => { t.seed = 0; }));
 
   /* ============ Onglet : Paramètres ============ */
-  function sec(id, title, body, note) { return `<details class="set" data-sec="${id}" ${openSec.has(id) ? 'open' : ''}><summary>${title}</summary><div class="body">${note ? `<div class="lockn">${note}</div>` : ''}${body}</div></details>`; }
+  function sec(id, title, body, note) { if (isSimple() && ADV_SEC.has(id)) return ''; return `<details class="set" data-sec="${id}" ${openSec.has(id) ? 'open' : ''}><summary>${title}</summary><div class="body">${note ? `<div class="lockn">${note}</div>` : ''}${body}</div></details>`; }
   function tbEditor() {
     const l = S.settings.tiebreakers, avail = Object.keys(TP.TIEBREAKERS).filter((k) => !l.includes(k));
     return `<div class="wide"><label class="f">Critères de départage, dans l’ordre (appliqués en cas d’égalité de points)</label><div class="tb">${l.map((k, i) => `<div class="it"><b>${i + 1}</b><span>${esc(TP.TIEBREAKERS[k])}</span><button class="btn sm ghost" data-a="tbMove" data-i="${i}" data-d="-1" ${i ? '' : 'disabled'}>↑</button><button class="btn sm ghost" data-a="tbMove" data-i="${i}" data-d="1" ${i < l.length - 1 ? '' : 'disabled'}>↓</button><button class="btn sm ghost" data-a="tbDel" data-i="${i}">✕</button></div>`).join('') || '<small class="mut">Aucun critère : égalité parfaite départagée par la tête de série.</small>'}</div>${avail.length ? `<div class="row nw" style="margin-top:.5em"><select id="tbAdd">${avail.map((k) => `<option value="${k}">${esc(TP.TIEBREAKERS[k])}</option>`).join('')}</select><button class="btn sm" data-a="tbAdd">+ Ajouter</button></div>` : ''}</div>`;
@@ -492,7 +548,10 @@
       chk('settings.schedule', 'Planning automatique (heures et terrains)', { dis: L }) +
       fld('Heure de début', `<input type="time" data-p="settings.startTime" data-t="str" value="${esc(x.startTime)}">`) +
       area('settings.fields', 'Terrains (un par ligne)', { lines: 1, rows: 3, h: 'Ex : Terrain 1, Terrain 2… Les matchs sont répartis sur les terrains disponibles.' }).replace('data-t="lines"', 'data-t="lines" data-h="fields"') +
+      chk('settings.autoShift', '⏱ Retard : décaler automatiquement les matchs suivants du terrain') + num('settings.shiftTol', 'Retard minimum pour décaler (min)', { min: 1, max: 30, h: 'Si un match démarre plus tard que prévu, les suivants glissent d’autant (le match en retard n’est pas reporté).' }) +
+      chk('settings.callUpOn', '📣 Prévenir les équipes du prochain match (écran, téléphones des spectateurs, alerte)') + num('settings.callUpMin', 'Prévenir combien de minutes avant la fin du match en cours ?', { min: 1, max: 30, h: 'Ex : 5 = « Préparez-vous » apparaît 5 minutes avant la fin, avec le terrain. Désactivez la case pour ne rien afficher.' }) +
       num('settings.matchMin', 'Durée d’un match (min)', { min: 1 }) + num('settings.breakMin', 'Pause entre deux matchs (min)', { min: 0 }) +
+      fld('Pause de midi : début', `<input type="time" data-p="settings.lunchStart" data-t="str" value="${esc(x.lunchStart || '12:30')}">`) + num('settings.lunchMin', 'Pause de midi : durée (min, 0 = aucune)', { min: 0, max: 240 }) + progBox() +
       num('settings.restGap', 'Matchs de repos minimum par équipe', { min: 0, max: 5, h: 'Évite d’enchaîner une équipe quand c’est possible.' }) +
       ((isG || isK) ? num('settings.koPauseMin', 'Pause avant la phase finale (min)', { min: 0 }) : ''), L ? 'Les horaires déjà créés se modifient dans l’onglet Matchs.' : '');
     h += sec('live', '⏱️ Match en direct',
@@ -525,7 +584,7 @@
     h += sec('pub', '📱 Infos publiques',
       area('public.info', 'Informations pour les spectateurs', { rows: 5, ph: 'Adresse, buvette, parking, règlement, programme de la journée…' }) +
       chk('public.showScorers', 'Afficher les buteurs') + chk('public.showBracket', 'Afficher le tableau final') + chk('public.showSchedule', 'Afficher le planning complet') + chk('public.allowFollow', 'Autoriser « suivre mon équipe » (alertes)'));
-    return `<h2 class="sec">⚙️ Paramètres <small class="mut">enregistrés automatiquement, appliqués en direct</small></h2>${h}`;
+    return `<h2 class="sec">⚙️ Paramètres <small class="mut">enregistrés automatiquement, appliqués en direct</small></h2><div class="card row nw" style="justify-content:space-between;align-items:center;margin-bottom:.8em"><span>${isSimple() ? '🟢 <b>Mode simple</b> : seulement l’essentiel.' : '🛠️ <b>Mode avancé</b> : tous les réglages.'}</span><button class="btn sm" data-a="toggleSimple">${isSimple() ? 'Passer en mode avancé' : 'Passer en mode simple'}</button></div>${h}`;
   }
 
 
@@ -628,7 +687,7 @@
         m[f] = el.value === '' ? null : Math.max(0, parseInt(el.value, 10) || 0);
         if (m.status === 'scheduled') { m.status = 'done'; m.endedAt = now(); if (m.sa == null) m.sa = 0; if (m.sb == null) m.sb = 0; }
       } else if (f === 'status') {
-        if (el.value === 'live' && m.status !== 'live') TP.act.start(s, id, now());
+        if (el.value === 'live' && m.status !== 'live') TP.act.start(s, id, now(), localMin());
         else if (el.value === 'done' && m.status !== 'done') { if (m.status === 'scheduled') { m.sa = m.sa || 0; m.sb = m.sb || 0; } TP.act.end(s, id, now()); }
         else if (el.value === 'scheduled') TP.resetMatch(m);
       }
@@ -673,13 +732,15 @@
         ${fld('Heure', `<input type="time" id="em_t" value="${m.t != null ? TP.fmtT(m.t) : ''}">`)}
         ${fld('Terrain', `<select id="em_f"><option value="">–</option>${x.fields.map((f, i) => `<option value="${i}" ${m.field === i ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select>`)}
         ${fld('Forfait', `<select id="em_ff"><option value="">Aucun</option><option value="a" ${m.forfeit === 'a' ? 'selected' : ''}>${esc(TP.sideName(S, m, 'a'))} déclare forfait</option><option value="b" ${m.forfeit === 'b' ? 'selected' : ''}>${esc(TP.sideName(S, m, 'b'))} déclare forfait</option></select>`)}
+        ${fld('Arbitre', `<select id="em_r"><option value="">–</option>${(S.refs || []).length ? `<optgroup label="Arbitres">${S.refs.map((r) => `<option value="r:${r.id}" ${m.ref === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</optgroup>` : ''}<optgroup label="Équipes">${S.teams.filter((t) => t.id !== m.a && t.id !== m.b).map((t) => `<option value="t:${t.id}" ${m.refTeam === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</optgroup></select>`)}
         ${fld('Note', `<input type="text" id="em_n" maxlength="80" value="${esc(m.note || '')}">`)}
       </div>
+      ${TP.isSetSport(S) ? `<label class="f">Score par sets <small class="mut">(points de chaque set — le score du match = sets gagnés)</small></label><div class="col">${Array.from({ length: 5 }, (_, i) => `<div class="row nw" style="align-items:center;gap:.4rem"><span class="mut" style="width:4em">Set ${i + 1}</span><input type="number" min="0" max="99" data-setp="${i}.0" value="${(m.sets && m.sets[i]) ? m.sets[i][0] : ''}" style="width:5em"><span>–</span><input type="number" min="0" max="99" data-setp="${i}.1" value="${(m.sets && m.sets[i]) ? m.sets[i][1] : ''}" style="width:5em"></div>`).join('')}</div>` : ''}
       ${evs ? `<label class="f">Événements</label><div class="col">${evs}</div>` : ''}
       <div class="acts" style="justify-content:space-between"><div class="row">${m.status === 'done' ? `<button class="btn sm" data-a="reopenM" data-id="${m.id}">↺ Rouvrir le match</button>` : ''}${m.status !== 'scheduled' ? `<button class="btn sm bad" data-a="resetM" data-id="${m.id}">Remettre à zéro</button>` : ''}${m.status === 'scheduled' && m.stage !== 'ko' ? `<button class="btn sm" data-a="swapM" data-id="${m.id}">⇄ Inverser</button>` : ''}</div><div class="row"><button class="btn ghost" data-a="closeModal">Fermer</button><button class="btn pri" data-a="saveMatch" data-id="${m.id}">Enregistrer</button></div></div>`);
   };
   A.closeModal = closeModal;
-  A.saveMatch = (d) => { const t = $('#em_t').value, f = $('#em_f').value, ff = $('#em_ff').value, n = $('#em_n').value.trim(); mutate((s) => { const m = TP.match(s, d.id); m.t = t ? TP.parseT(t) : null; m.field = f === '' ? null : +f; m.forfeit = ff || null; m.note = n; if (m.forfeit && m.status !== 'done') { m.status = 'done'; m.endedAt = now(); } }); closeModal(); };
+  A.saveMatch = (d) => { const setRows = TP.isSetSport(S) ? [0, 1, 2, 3, 4].map((i) => [document.querySelector(`[data-setp="${i}.0"]`).value, document.querySelector(`[data-setp="${i}.1"]`).value]) : null; const t = $('#em_t').value, f = $('#em_f').value, ff = $('#em_ff').value, n = $('#em_n').value.trim(), rf = $('#em_r').value; mutate((s) => { const m = TP.match(s, d.id); m.t = t ? TP.parseT(t) : null; delete m.ref; delete m.refTeam; if (rf.startsWith('r:')) m.ref = rf.slice(2); else if (rf.startsWith('t:')) m.refTeam = rf.slice(2); m.field = f === '' ? null : +f; m.forfeit = ff || null; m.note = n; if (setRows) TP.act.setSets(s, m.id, setRows); if (m.forfeit && m.status !== 'done') { m.status = 'done'; m.endedAt = now(); } }); closeModal(); };
   A.delEvM = (d) => { mutate((s) => TP.act.delEvent(s, d.id, d.ev)); A.editMatch({ id: d.id }); };
   A.resetM = (d) => { if (!confirm('Remettre ce match à zéro (score, chrono, événements) ?')) return; mutate((s) => TP.resetMatch(TP.match(s, d.id))); closeModal(); };
   A.swapM = (d) => { mutate((s) => { const m = TP.match(s, d.id); [m.a, m.b] = [m.b, m.a]; }); closeModal(); };
@@ -742,7 +803,11 @@
         ${area('display.message', 'Message plein écran (écran « Message »)', { rows: 3, ph: 'Bienvenue ! Pause déjeuner jusqu’à 13h30…' })}
         ${num('display.sponsorSec', 'Durée d’affichage de chaque partenaire (secondes)', { min: 2, max: 60 })}
         ${sponsorStats()}
-        ${area('display.sponsors', 'Partenaires (un par ligne : texte ou adresse d’image https://…)', { lines: 1, rows: 3 })}
+        ${chk('display.sponsorBand', 'Bandeau de partenaires qui défile en bas de l’écran (en permanence)')}
+        ${num('display.sponsorBandSec', 'Vitesse du défilement : secondes par partenaire (plus petit = plus rapide)', { min: 2, max: 20 })}
+        ${chk('public.showSponsors', 'Afficher aussi le bandeau défilant sur le téléphone des spectateurs')}
+        ${sponsorEditor()}
+        ${imageTool()}
         <div class="row"><button class="btn" data-a="fx">🎉 Lancer des confettis</button><button class="btn" data-a="flash">⚡ Message éclair</button></div>
       </div>
     </div>
@@ -766,7 +831,7 @@
   function tabShare() {
     const base = UI.baseUrl(S), w = `${base}/w/${ID}`, d = `${base}/d/${ID}`, c = `${location.origin}/c/${ID}#k=${token}`, r = `${base}/r/${ID}`;
     const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
-    return `<h2 class="sec">🔗 Partage</h2>
+    return `${closeCard()}<h2 class="sec">🔗 Partage</h2>
     ${local ? `<div class="stage done" style="margin-bottom:1em"><div><b>⚠ Vous êtes sur « ${esc(location.hostname)} »</b><br><small>Les téléphones des spectateurs ne pourront pas ouvrir cette adresse. ${lanInfo && lanInfo.lan.length ? 'Utilisez l’adresse réseau local ci-dessous (même Wi‑Fi) ou publiez l’appli sur Render.' : 'Publiez l’appli sur Internet (Render) ou connectez-vous via l’adresse réseau de l’ordinateur.'}</small></div>${(lanInfo ? lanInfo.lan : []).map((u) => `<button class="btn sm" data-a="setBase" data-v="${esc(u)}">Utiliser ${esc(u)}</button>`).join('')}</div>` : ''}
     <div class="grid g2">
       <div class="card" style="text-align:center"><h3>📱 Spectateurs</h3><div class="qrbox" id="qrW"></div><p style="margin:.6em 0 .2em"><b>${esc(w)}</b></p><small class="mut">Code : <b>${ID}</b></small><div class="row" style="justify-content:center;margin-top:.7em"><button class="btn sm" data-a="copy" data-v="${esc(w)}">Copier</button><button class="btn sm" data-a="poster">🖨️ Imprimer l’affiche</button></div></div>
@@ -778,6 +843,61 @@
     </div>` + shareExtra();
   }
   let spData = null;
+
+
+  function progBox() {
+    const x = S.settings, ms = S.matches.filter((m) => !m.bye), n = ms.length;
+    if (!n) return '<div class="lockn">Le programme complet (nombre de matchs, heure de fin) sera calculé dès que le tournoi sera lancé.</div>';
+    const ts = ms.filter((m) => m.t != null).map((m) => m.t), end = ts.length ? Math.max(...ts) + x.matchMin : null, e = TP.estimateProgram(x, n);
+    return `<div class="card" style="margin:.6em 0"><b>📋 Programme</b><div>${n} matchs sur ${Math.max(1, (x.fields || []).length)} terrain(s) · premier match ${TP.fmtT(TP.parseT(x.startTime))} · fin prévue <b>${TP.fmtT(end != null ? end : e.end)}</b>${x.lunchMin > 0 ? ` · pause ${TP.fmtT(TP.parseT(x.lunchStart))}–${TP.fmtT(TP.parseT(x.lunchStart) + +x.lunchMin)}` : ''}</div>
+      ${started() ? '<div class="row" style="margin-top:.5em"><button class="btn" data-a="replan">🔄 Recalculer tout le programme avec ces réglages</button></div>' : ''}</div>`;
+  }
+  A.replan = () => { if (!confirm('Recalculer les horaires de tous les matchs non terminés avec les réglages actuels ?')) return; mutate((s) => TP.reschedule(s, TP.parseT(s.settings.startTime))); UI.toast('Programme recalculé', 'ok'); };
+
+  function imageTool() {
+    const im = (S.menu || {}).image;
+    return `<div class="fld"><label class="f">🖼️ Image à l’écran <small class="mut">(ex : la carte de la buvette, un plan, une affiche)</small></label>
+      ${im ? `<div class="row nw" style="gap:.6rem;align-items:center;margin-bottom:.5rem"><img src="${esc(im)}" alt="" style="max-height:7em;max-width:12em;border-radius:8px;background:#fff2"><div class="col" style="gap:.4rem"><div class="row nw" style="align-items:center;gap:.4rem"><button class="btn pri" data-a="showImage">📺 Afficher à l’écran maintenant</button><input type="number" id="imgSec" min="3" max="60" value="12" style="width:4.5em"><span class="mut">s</span></div><button class="btn sm ghost" data-a="imgDel">Supprimer l’image</button></div></div>` : '<div class="mut" style="margin-bottom:.4rem">Aucune image.</div>'}
+      <label class="btn" style="cursor:pointer">📷 ${im ? 'Remplacer' : 'Choisir'} l’image<input type="file" accept="image/*" data-imgfile hidden></label>
+      <small class="mut" style="display:block;margin-top:.3rem">L’image apparaît aussi dans l’onglet Buvette des spectateurs et dans l’écran « Buvette » du défilement.</small></div>`;
+  }
+  A.showImage = () => { const sec = Math.min(60, Math.max(3, parseInt(($('#imgSec') || {}).value, 10) || 12)); mutate((s) => { if (s.menu.image) s.event = { id: TP.uid('e'), type: 'image', ts: now(), title: '', sub: '', src: s.menu.image, sec }; }, { noHist: true }); UI.toast('Image envoyée à l’écran', 'ok'); };
+  A.imgDel = () => mutate((s) => { s.menu.image = ''; });
+  document.addEventListener('change', async (e) => {
+    const t = e.target; if (!(t.dataset && t.dataset.imgfile != null && t.files[0])) return;
+    try { const url = await shrinkLogo(t.files[0], 1000, 140000); if (url.length > 190000) return UI.toast('Image trop lourde', 'warn'); mutate((s) => { s.menu.image = url; }); } catch (x) { UI.toast('Image illisible', 'warn'); }
+  });
+
+  function closeCard() {
+    if (!started()) return '';
+    if (S.meta.closed) return `<div class="card" style="border:2px solid #64748b;margin-bottom:1em"><h3>🏁 Tournoi clôturé</h3><p class="mut">Clôturé le ${new Date(S.meta.closed).toLocaleString('fr-FR')}. Spectateurs, arbitres, co‑animateurs, capitaines et alertes sont exclus ; l’écran affiche le podium.</p><div class="row" style="gap:.5rem;flex-wrap:wrap"><a class="btn pri" href="/p/${ID}?m=report" target="_blank">📄 Compte rendu PDF</a><button class="btn" data-a="reopenT">↺ Rouvrir le tournoi</button></div></div>`;
+    return `<div class="card" style="margin-bottom:1em"><h3>🏁 Clôturer le tournoi</h3><p class="mut">À la fin : ferme les accès (spectateurs, arbitres, co‑animateurs, capitaines, inscriptions, alertes téléphone), affiche le podium sur l’écran et enregistre l’édition au palmarès. Vous gardez la main et pouvez rouvrir.</p><div class="row" style="gap:.5rem;flex-wrap:wrap"><button class="btn bad" data-a="closeT">🏁 Clôturer le tournoi</button><a class="btn" href="/p/${ID}?m=report" target="_blank">📄 Compte rendu PDF</a></div></div>`;
+  }
+  A.closeT = () => {
+    if (!confirm('Clôturer le tournoi ?\n\nTous les accès sont fermés : spectateurs, arbitres, co-animateurs, capitaines, inscriptions et alertes téléphone. Seul cet écran de contrôle reste actif.\nVous pourrez le rouvrir.')) return;
+    mutate((s) => { s.meta.closed = now(); s.settings.regOpen = false; if (TP.isFinished(s)) TP.archiveEdition(s); });
+    UI.toast('Tournoi clôturé 🏁', 'ok', 5000); render();
+  };
+  A.reopenT = () => { mutate((s) => { s.meta.closed = 0; }); UI.toast('Tournoi rouvert', 'ok'); render(); };
+  function sponsorEditor() {
+    const l = S.display.sponsors || [];
+    return `<div class="fld"><label class="f">Partenaires <small class="mut">(${l.length}) — texte, logo envoyé depuis l’appareil ou adresse https://…</small></label>
+      ${l.map((x, i) => `<div class="row nw" style="align-items:center;gap:.5rem;margin-bottom:.35rem"><div style="width:6em;height:2.6em;display:grid;place-items:center;background:#fff2;border-radius:8px;overflow:hidden">${TP.safeLogo(x) ? `<img src="${esc(TP.safeLogo(x))}" alt="" style="max-height:2.4em;max-width:5.8em">` : `<small>${esc(x).slice(0, 14)}</small>`}</div>
+        ${TP.safeLogo(x) ? `<span class="mut" style="flex:1">Logo</span>` : `<input type="text" data-spedit="${i}" value="${esc(x)}" maxlength="80" style="flex:1">`}
+        <button class="btn sm ghost" data-a="spMove" data-i="${i}" data-d="-1" ${i === 0 ? 'disabled' : ''}>↑</button><button class="btn sm ghost" data-a="spMove" data-i="${i}" data-d="1" ${i === l.length - 1 ? 'disabled' : ''}>↓</button><button class="btn sm ghost" data-a="spDel" data-i="${i}">✕</button></div>`).join('') || '<div class="mut" style="margin-bottom:.4rem">Aucun partenaire pour l’instant.</div>'}
+      <div class="row nw" style="gap:.4rem;flex-wrap:wrap"><input type="text" id="spNew" placeholder="Nom ou adresse https:// d’un logo" maxlength="400" style="flex:1;min-width:12em"><button class="btn" data-a="spAdd">+ Ajouter</button>
+        <label class="btn" style="cursor:pointer">📷 Logo depuis l’appareil<input type="file" accept="image/*" data-spfile hidden></label></div></div>`;
+  }
+  A.spAdd = () => { const i = $('#spNew'), v = (i.value || '').trim(); if (!v) return; if (/^https?:/i.test(v) && !TP.safeLogo(v)) return UI.toast('Adresse d’image invalide (https:// obligatoire)', 'warn'); mutate((s) => { s.display.sponsors = (s.display.sponsors || []).concat(v).slice(0, 30); }); i.value = ''; };
+  A.spDel = (d) => mutate((s) => { s.display.sponsors.splice(+d.i, 1); });
+  A.spMove = (d) => mutate((s) => { const l = s.display.sponsors, i = +d.i, j = i + +d.d; if (j < 0 || j >= l.length) return; [l[i], l[j]] = [l[j], l[i]]; });
+  document.addEventListener('change', async (e) => {
+    const t = e.target;
+    if (t.dataset && t.dataset.spedit != null) { const v = t.value.trim(), i = +t.dataset.spedit; mutate((s) => { if (v) s.display.sponsors[i] = v; else s.display.sponsors.splice(i, 1); }); return; }
+    if (t.dataset && t.dataset.spfile != null && t.files[0]) {
+      try { const url = await shrinkLogo(t.files[0], 200); mutate((s) => { s.display.sponsors = (s.display.sponsors || []).concat(url).slice(0, 30); }); } catch (x) { UI.toast('Image illisible', 'warn'); }
+    }
+  });
   function sponsorStats() {
     if (!spData) { fetch(`/api/t/${ID}/sponsors`, { headers: { 'X-Token': token } }).then((r) => r.json()).then((j) => { spData = j; if (tab === 'display') render(true); }).catch(() => { spData = {}; }); return ''; }
     const l = Object.entries(spData).sort((a, b) => b[1].sec - a[1].sec);
@@ -848,19 +968,109 @@
     const r = await fetch(`/api/t/${ID}/keys`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Token': token }, body: JSON.stringify({ role: d.role, label, field: f }) });
     if (!r.ok) return UI.toast('Erreur', 'bad'); await loadKeys();
   };
+  A.importRefs = () => {
+    modal(`<h3>📥 Liste d’arbitres</h3><p class="mut">Un arbitre par ligne. Après un point-virgule, vous pouvez ajouter un terrain et des disponibilités : <code>Marie ; 1 ; 9h-12h, 14h-17h</code> ou <code>Jean ; 14h-18h</code>. Sans disponibilité, l’arbitre est libre toute la journée. Vous pouvez coller des colonnes depuis Excel.</p><textarea id="refs_txt" rows="9" style="width:100%" placeholder="Marie ; 1 ; 9h-12h&#10;Jean ; 14h-18h&#10;Luc ; 2"></textarea><div class="acts"><button class="btn" data-a="closeModal">Annuler</button><button class="btn pri" data-a="doImportRefs">Importer</button></div>`);
+  };
+  A.doImportRefs = async () => {
+    const list = TP.parseRefList($('#refs_txt').value); if (!list.length) return UI.toast('Aucun nom', 'bad');
+    closeModal(); let made = 0, skipped = 0; const add = [];
+    for (const r of list) {
+      if ((S.refs || []).some((x) => x.name.toLowerCase() === r.name.toLowerCase()) || add.some((x) => x.name.toLowerCase() === r.name.toLowerCase())) { skipped++; continue; }
+      const f = r.field != null && r.field < S.settings.fields.length ? r.field : null;
+      const have = keysData && keysData.keys.some((k) => k.role === 'ref' && k.label.toLowerCase() === r.name.toLowerCase());
+      if (!have) { try { const q = await fetch(`/api/t/${ID}/keys`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Token': token }, body: JSON.stringify({ role: 'ref', label: r.name, field: f }) }); if (!q.ok) { skipped++; continue; } } catch (e) { skipped++; continue; } }
+      add.push(Object.assign({ id: TP.uid('r'), name: r.name, field: f }, r.avail ? { avail: r.avail } : {})); made++;
+    }
+    if (add.length) mutate((s) => { s.refs = (s.refs || []).concat(add); });
+    await loadKeys();
+    UI.toast(`${made} arbitre(s) ajouté(s)${skipped ? ' · ' + skipped + ' ignoré(s) (déjà présents ou erreur)' : ''}`, made ? 'ok' : 'bad', 4500);
+  };
+  A.delRef = async (d) => {
+    const r = (S.refs || []).find((x) => x.id === d.id); if (!r || !confirm(`Retirer ${r.name} de la liste (son accès sera supprimé et ses matchs désaffectés) ?`)) return;
+    const k = keysData && keysData.keys.find((x) => x.role === 'ref' && x.label === r.name);
+    if (k) { try { await fetch(`/api/t/${ID}/keys/${k.key}`, { method: 'DELETE', headers: { 'X-Token': token } }); } catch (e) { /* */ } }
+    mutate((s) => { s.refs = (s.refs || []).filter((x) => x.id !== d.id); s.matches.forEach((m) => { if (m.ref === d.id) delete m.ref; }); });
+    await loadKeys();
+  };
+  A.assignRefs = (d) => {
+    let res; mutate((s) => { res = TP.assignReferees(s, d.m, false); });
+    UI.toast(`${res.done} match(s) affecté(s)${res.missing ? ' · ' + res.missing + ' sans arbitre disponible (ajoutez des arbitres)' : ''}`, res.missing ? 'warn' : 'ok', 5000);
+  };
+  A.editRef = async (d) => {
+    const r = (S.refs || []).find((x) => x.id === d.id); if (!r) return;
+    const av = await ask('Disponibilités de ' + r.name, 'Ex : 9h-12h, 14h-17h (vide = libre toute la journée)', TP.fmtAvail(r.avail));
+    if (av === null) return;
+    const list = av ? TP.parseAvail(av) : [];
+    if (av && !list.length) return UI.toast('Format non reconnu. Exemple : 9h-12h, 14h-17h', 'bad', 4500);
+    let f = r.field;
+    if (S.settings.fields.length > 1) { const x = await ask('Terrain de ' + r.name, 'Numéro du terrain (1 à ' + S.settings.fields.length + ') — vide = tous', r.field != null ? String(r.field + 1) : ''); if (x === null) return; f = x === '' || isNaN(parseInt(x, 10)) ? null : Math.max(0, Math.min(S.settings.fields.length - 1, parseInt(x, 10) - 1)); }
+    mutate((s) => { const q = (s.refs || []).find((y) => y.id === d.id); if (q) { if (list.length) q.avail = list; else delete q.avail; q.field = f; } });
+    UI.toast('Disponibilités enregistrées. Relancez la répartition pour en tenir compte.', 'ok', 4500);
+  };
+  /* Tableau d'affectation : glisser un arbitre (ou une équipe) sur un match, ou le toucher puis toucher le match */
+  let rbMode = 'list', rbSel = null;
+  function rbRender() {
+    const el = document.getElementById('rbBody'); if (!el) return;
+    const team = rbMode === 'teams', key = team ? 'refTeam' : 'ref';
+    const load = {}; S.matches.forEach((m) => { if (m[key]) load[m[key]] = (load[m[key]] || 0) + 1; });
+    const pool = team ? S.teams.map((t) => ({ id: t.id, name: t.name, sub: '' })) : (S.refs || []).map((r) => ({ id: r.id, name: r.name, sub: (r.avail && r.avail.length ? ' · ' + TP.fmtAvail(r.avail) : '') + (r.field != null ? ' · ' + TP.fieldName(S, r.field) : '') }));
+    const chips = pool.map((c) => `<div class="pchip ${rbSel === c.id ? 'sel' : ''}" draggable="true" data-rc="${c.id}">${esc(c.name)}<small>${load[c.id] || 0} match(s)${esc(c.sub)}</small></div>`).join('') || '<small class="mut">' + (team ? 'Aucune équipe.' : 'Aucun arbitre : importez une liste d’abord.') + '</small>';
+    const rows = S.matches.filter((m) => !m.bye && m.t != null && m.status === 'scheduled' && m.a !== undefined).sort(TP.sortByTime).slice(0, 300).map((m) => {
+      const k = m.refTeam ? 'team' : m.ref ? 'ref' : null, id = m.refTeam || m.ref;
+      const cf = k ? TP.refConflicts(S, m, k, id) : [];
+      const asg = k ? `<span class="pchip ${cf.length ? 'bad' : ''}" style="width:auto;display:inline-block;cursor:default">${k === 'team' ? '👥 ' : '🎽 '}${esc(TP.refName(S, m))} <button class="btn sm ghost" data-a="rbClear" data-m="${m.id}" aria-label="Retirer">✕</button></span>${cf.length ? ' <small style="color:#f87171">⚠ ' + esc(cf.join(' · ')) + '</small>' : ''}` : '<small class="mut">— déposez ici —</small>';
+      return `<div class="rbrow" data-rm="${m.id}" style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;padding:.4rem .5rem;border-top:1px solid var(--line);${k ? '' : 'background:#ffffff08'}"><b>${TP.fmtT(m.t)}</b><span class="mut">${esc(TP.fieldName(S, m.field))}</span><span style="flex:1;min-width:8em">${esc(TP.sideName(S, m, 'a'))} – ${esc(TP.sideName(S, m, 'b'))}</span><span>${asg}</span></div>`;
+    }).join('') || '<small class="mut">Aucun match à venir.</small>';
+    el.innerHTML = `<div class="row" style="margin-bottom:.5rem"><button class="btn sm ${team ? '' : 'pri'}" data-a="rbMode" data-m="list">🎽 Arbitres</button><button class="btn sm ${team ? 'pri' : ''}" data-a="rbMode" data-m="teams">👥 Équipes</button></div>
+      <small class="mut">Glissez un nom sur un match. Sur téléphone : touchez le nom, puis le match. ⚠ signale un conflit (indisponible, autre terrain, déjà pris à la même heure).</small>
+      <div class="ptray" style="margin:.5rem 0">${chips}</div><div style="max-height:52vh;overflow:auto">${rows}</div>`;
+  }
+  A.refBoard = () => { rbSel = null; modal(`<h3>🧩 Affecter les arbitres</h3><div id="rbBody"></div><div class="acts"><button class="btn pri" data-a="closeModal">Terminé</button></div>`); rbRender(); };
+  A.rbMode = (d) => { rbMode = d.m === 'teams' ? 'teams' : 'list'; rbSel = null; rbRender(); };
+  A.rbClear = (d) => { mutate((s) => { TP.assignRef(s, d.m, 'ref', null); }); rbRender(); };
+  function rbPut(cid, mid) {
+    if (!cid || !mid) return; let cf = [];
+    mutate((s) => { cf = TP.assignRef(s, mid, rbMode === 'teams' ? 'team' : 'ref', cid) || []; });
+    rbSel = null; rbRender(); if (cf.length) UI.toast('⚠ ' + cf.join(' · '), 'warn', 4000);
+  }
+  document.addEventListener('dragstart', (e) => { const c = e.target.closest && e.target.closest('[data-rc]'); if (c) { e.dataTransfer.setData('text/plain', 'rc:' + c.dataset.rc); e.dataTransfer.effectAllowed = 'move'; } });
+  document.addEventListener('dragover', (e) => { if (e.target.closest && e.target.closest('[data-rm]')) e.preventDefault(); });
+  document.addEventListener('drop', (e) => { const r = e.target.closest && e.target.closest('[data-rm]'); if (!r) return; const v = e.dataTransfer.getData('text/plain'); if (v.indexOf('rc:') !== 0) return; e.preventDefault(); rbPut(v.slice(3), r.dataset.rm); });
+  document.addEventListener('click', (e) => {
+    if (!document.getElementById('rbBody') || (e.target.closest && e.target.closest('[data-a]'))) return;
+    const c = e.target.closest('[data-rc]'), r = e.target.closest('[data-rm]');
+    if (c) { rbSel = rbSel === c.dataset.rc ? null : c.dataset.rc; rbRender(); } else if (r && rbSel) rbPut(rbSel, r.dataset.rm);
+  });
+  A.clearRefs = () => { if (!confirm('Effacer toutes les affectations d’arbitres des matchs à venir ?')) return; mutate((s) => { TP.clearReferees(s, true); }); };
   A.delKey = async (d) => { if (!confirm('Retirer cet accès ?')) return; await fetch(`/api/t/${ID}/keys/${d.k}`, { method: 'DELETE', headers: { 'X-Token': token } }); await loadKeys(); };
   A.showQR = (d) => { const m = modal(`<h3>${esc(d.t || 'QR code')}</h3><div class="qrbox" id="qrM" style="margin:1em auto"></div><p style="word-break:break-all;text-align:center"><small>${esc(d.v)}</small></p><div class="acts"><button class="btn" data-a="copy" data-v="${esc(d.v)}">Copier le lien</button><button class="btn pri" id="mq">Fermer</button></div>`); UI.qr(m.querySelector('#qrM'), d.v, 260); m.querySelector('#mq').onclick = closeModal; };
   function shareExtra() {
     const base = UI.baseUrl(S), L = (p) => `${base}${p}/${ID}`;
-    const keyRow = (k) => { const u = `${base}/${k.role === 'admin' ? 'c' : 'a'}/${ID}${k.role === 'admin' ? '#k=' + k.key : '?k=' + k.key}`; return `<div class="row" style="justify-content:space-between;padding:.35em 0;border-top:1px solid var(--line)"><span>${k.role === 'admin' ? '🎛️' : '🎽'} <b>${esc(k.label)}</b>${k.field != null ? ' · ' + esc(TP.fieldName(S, k.field)) : ''}</span><span class="row"><button class="btn sm" data-a="copy" data-v="${esc(u)}">Lien</button><button class="btn sm" data-a="showQR" data-v="${esc(u)}" data-t="${esc(k.label)}">QR</button><button class="btn sm bad" data-a="delKey" data-k="${k.key}">✕</button></span></div>`; };
-    const caps = keysData ? S.teams.map((t) => { const u = `${base}/k/${ID}?team=${t.id}&k=${keysData.captains[t.id]}`; return `<div class="row" style="justify-content:space-between;padding:.3em 0;border-top:1px solid var(--line)"><span>${UI.tm(S, t.id)}</span><span class="row"><button class="btn sm" data-a="copy" data-v="${esc(u)}">Lien</button><button class="btn sm" data-a="showQR" data-v="${esc(u)}" data-t="${esc(t.name)}">QR</button></span></div>`; }).join('') : '<small class="mut">Chargement…</small>';
+    const keyRow = (k) => { const u = `${base}/${k.role === 'admin' ? 'c' : 'a'}/${ID}${k.role === 'admin' ? '#k=' + k.key : '?k=' + k.key}`; return `<div class="row" style="justify-content:space-between;padding:.35em 0;border-top:1px solid var(--line)"><span>${k.role === 'admin' ? '🎛️' : '🎽'} <b>${esc(k.label)}</b>${k.field != null ? ' · ' + esc(TP.fieldName(S, k.field)) : ''} <span class="mut" title="Code de reconnexion">🔑 <b style="letter-spacing:.12em">${esc(k.code || '')}</b></span></span><span class="row"><button class="btn sm" data-a="copy" data-v="${esc(u)}">Lien</button><button class="btn sm" data-a="showQR" data-v="${esc(u)}" data-t="${esc(k.label)}">QR</button><button class="btn sm bad" data-a="delKey" data-k="${k.key}">✕</button></span></div>`; };
+    const caps = keysData ? S.teams.map((t) => { const u = `${base}/k/${ID}?team=${t.id}&k=${keysData.captains[t.id]}`; return `<div class="row" style="justify-content:space-between;padding:.3em 0;border-top:1px solid var(--line)"><span>${UI.tm(S, t.id)} <span class="mut" title="Code de reconnexion">🔑 <b style="letter-spacing:.12em">${esc((keysData.captainCodes || {})[t.id] || '')}</b></span></span><span class="row"><button class="btn sm" data-a="copy" data-v="${esc(u)}">Lien</button><button class="btn sm" data-a="showQR" data-v="${esc(u)}" data-t="${esc(t.name)}">QR</button></span></div>`; }).join('') : '<small class="mut">Chargement…</small>';
     const fields = S.settings.fields.map((f, i) => `<div class="row" style="justify-content:space-between;padding:.3em 0;border-top:1px solid var(--line)"><span>📟 ${esc(f)}</span><span class="row"><a class="btn sm" href="/f/${ID}?t=${i + 1}" target="_blank">Ouvrir ↗</a><button class="btn sm" data-a="copy" data-v="${esc(L('/f') + '?t=' + (i + 1))}">Lien</button></span></div>`).join('');
+    const refLoad = {}; S.matches.forEach((m) => { if (m.ref) refLoad[m.ref] = (refLoad[m.ref] || 0) + 1; });
+    const teamLoad = {}; S.matches.forEach((m) => { if (m.refTeam) teamLoad[m.refTeam] = (teamLoad[m.refTeam] || 0) + 1; });
+    const tl = S.teams.map((t) => teamLoad[t.id] || 0), teamLoadLine = Object.keys(teamLoad).length ? `<small class="mut">👥 Rotation des équipes : chacune arbitre de ${Math.min(...tl)} à ${Math.max(...tl)} match(s), jamais le sien ni pendant qu’elle joue.</small>` : '';
+    const assigned = S.matches.filter((m) => m.ref || m.refTeam).length, todoN = S.matches.filter((m) => !m.bye && m.t != null && m.status === 'scheduled').length;
+    const pinCard = `<div class="card"><h3>🔑 Reconnexion rapide</h3><p class="mut">Quelqu'un est déconnecté (nouveau téléphone, lien perdu) ? Il ouvre la page d’accueil ou le bouton « Me reconnecter » de la page du tournoi et saisit son code. Chaque arbitre, co-animateur et capitaine a le sien (ci-dessous, et sur les fiches imprimées).</p>
+        <div class="row" style="justify-content:space-between;align-items:center"><span>🎛️ <b>Votre code animateur</b><br><small class="mut">À garder pour vous : il donne le contrôle complet.</small></span><span style="font-size:1.5rem;font-weight:800;letter-spacing:.18em;font-family:var(--fh)">${keysData && keysData.pin ? esc(keysData.pin.slice(0, 4) + '-' + keysData.pin.slice(4)) : '…'}</span></div></div>`;
+    const refCard = `<div class="card"><h3>📋 Affectation des arbitres</h3><p class="mut">Importez la liste de vos arbitres (un accès personnel est créé pour chacun), puis laissez l’application répartir les matchs équitablement, sans chevauchement. Ou faites arbitrer les équipes entre elles.</p>
+        ${(S.refs || []).map((r) => `<div class="row" style="justify-content:space-between;padding:.25em 0;border-top:1px solid var(--line)"><span>🎽 <b>${esc(r.name)}</b>${r.field != null ? ' · ' + esc(TP.fieldName(S, r.field)) : ''}${r.avail && r.avail.length ? ' · 🕒 ' + esc(TP.fmtAvail(r.avail)) : ''}</span><span class="row"><small class="mut">${refLoad[r.id] || 0} match(s)</small><button class="btn sm ghost" data-a="editRef" data-id="${r.id}" aria-label="Disponibilités">🕒</button><button class="btn sm ghost" data-a="delRef" data-id="${r.id}" aria-label="Retirer">✕</button></span></div>`).join('') || '<small class="mut">Aucun arbitre dans la liste.</small>'}
+        <div class="col" style="margin-top:.7em"><button class="btn" data-a="importRefs">📥 Importer une liste d’arbitres</button>
+        <button class="btn pri" data-a="assignRefs" data-m="list" ${(S.refs || []).length && todoN ? '' : 'disabled'}>⚙ Répartir les matchs entre les arbitres</button>
+        <button class="btn" data-a="assignRefs" data-m="teams" ${S.teams.length > 2 && todoN ? '' : 'disabled'}>👥 Les équipes s’arbitrent entre elles</button>
+        <button class="btn" data-a="refBoard" ${todoN ? '' : 'disabled'}>🧩 Affecter par glisser-déposer</button>
+        ${teamLoadLine}<button class="btn ghost" data-a="clearRefs" ${assigned ? '' : 'disabled'}>↺ Effacer les affectations (${assigned})</button>
+        <small class="mut">Chaque arbitre voit ses matchs en premier sur son téléphone. Le nom de l’arbitre apparaît sur les cartes de match et les feuilles de match. Relancez la répartition après un changement de planning.</small></div></div>`;
     return `<div class="grid g2" style="margin-top:1em">
+      ${pinCard}
+      ${refCard}
       <div class="card"><h3>🎽 Arbitres & co‑animateurs</h3><p class="mut">Un arbitre n’entre que les buts, cartons et le chrono (de son terrain). Un co‑animateur a accès à tout, sauf à ces clés et à la suppression.</p>${keysData ? (keysData.keys.map(keyRow).join('') || '<small class="mut">Aucun accès créé.</small>') : '<small class="mut">Chargement…</small>'}<div class="row" style="margin-top:.7em"><button class="btn" data-a="addKey" data-role="ref">+ Arbitre</button><button class="btn" data-a="addKey" data-role="admin">+ Co‑animateur</button></div></div>
       <div class="card"><h3>📝 Inscriptions en ligne</h3><p class="mut">${S.settings.regOpen ? '✅ Ouvertes' : '🔒 Fermées (activez-les dans Paramètres → Inscriptions)'}</p><p style="word-break:break-all"><b>${esc(L('/i'))}</b></p><div class="row"><button class="btn" data-a="copy" data-v="${esc(L('/i'))}">Copier</button><button class="btn" data-a="showQR" data-v="${esc(L('/i'))}" data-t="Inscriptions">QR code</button></div></div>
       <div class="card"><h3>👥 Capitaines <small class="mut">saisie du score</small></h3>${S.teams.length ? caps : '<small class="mut">Aucune équipe.</small>'}</div>
       <div class="card"><h3>📟 Tableaux d’affichage des terrains</h3><p class="mut">Un écran par terrain : score et chrono du match en cours.</p>${fields}
-        <hr style="border:0;border-top:1px solid var(--line);margin:1em 0"><h3>🖨️ Diplômes & affiches</h3><div class="row" style="flex-wrap:wrap"><a class="btn" href="/p/${ID}?m=diplomas" target="_blank">Diplômes</a><a class="btn" href="/p/${ID}?m=podium" target="_blank">Affiche podium</a><a class="btn" href="/p/${ID}?m=qr" target="_blank">Affiche QR</a><a class="btn" href="/p/${ID}?m=sheets" target="_blank">📋 Feuilles de match</a><a class="btn" href="/p/${ID}?m=history" target="_blank">📜 Palmarès (PDF / image)</a></div></div></div>`;
+        <hr style="border:0;border-top:1px solid var(--line);margin:1em 0"><h3>🖨️ Diplômes & affiches</h3><div class="row" style="flex-wrap:wrap"><a class="btn" href="/p/${ID}?m=access#k=${token}" target="_blank">🔑 QR arbitres &amp; co‑animateurs</a> <a class="btn" href="/p/${ID}?m=diplomas" target="_blank">Diplômes</a><a class="btn" href="/p/${ID}?m=podium" target="_blank">Affiche podium</a><a class="btn" href="/p/${ID}?m=qr" target="_blank">Affiche QR</a><a class="btn" href="/p/${ID}?m=sheets" target="_blank">📋 Feuilles de match</a><a class="btn" href="/p/${ID}?m=history" target="_blank">📜 Palmarès (PDF / image)</a></div></div></div>`;
   }
   function mountShareQR() { /* QR de la carte spectateurs déjà géré dans render() */ }
 
@@ -872,6 +1082,8 @@
     return '﻿' + rows.map((r) => r.map(q).join(';')).join('\r\n');
   }
   function tabData() {
+    if (!bkData && !bkBusy) { bkBusy = true; fetch(`/api/t/${ID}/backup`, { headers: { 'X-Token': token }, cache: 'no-store' }).then((r) => r.json()).then((j) => { bkData = j; }).catch(() => { bkData = { on: false }; }).finally(() => { bkBusy = false; if (tab === 'data') render(true); }); }
+    if (!logData && !logBusy) { logBusy = true; fetch(`/api/t/${ID}/log`, { headers: { 'X-Token': token }, cache: 'no-store' }).then((r) => r.json()).then((j) => { logData = j.log || []; }).catch(() => { logData = []; }).finally(() => { logBusy = false; if (tab === 'data') render(true); }); }
     return `<h2 class="sec">💾 Données</h2>
     <div class="grid g2">
       <div class="card"><h3>Exporter</h3><div class="col">
@@ -881,6 +1093,17 @@
       <div class="card"><h3>Importer / dupliquer</h3><div class="col">
         <label class="btn" style="cursor:pointer">⬆ Restaurer une sauvegarde JSON<input type="file" id="imp" accept=".json,application/json" hidden></label>
         <button class="btn" data-a="duplicate">⧉ Dupliquer (mêmes équipes et réglages, nouveau tournoi)</button></div></div>
+      <div class="card"><h3>🛟 Sauvegarde automatique</h3><div class="col">
+        <small class="mut">Ce navigateur garde une copie à chaque modification et une version toutes les 10 min. Si le serveur redémarre (Render gratuit), le tournoi est remis en ligne depuis cette copie.</small>
+        ${snaps().slice().reverse().map((z, i) => `<div class="row" style="gap:.5rem;align-items:center"><span>🕒 ${new Date(z.ts).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</span><span class="mut grow">${z.state.teams.length} équipes · ${z.state.matches.filter((m) => m.status === 'done').length} matchs finis</span><button class="btn sm" data-a="restSnap" data-i="${snaps().length - 1 - i}">Restaurer</button></div>`).join('') || '<small class="mut">Aucune version enregistrée pour l’instant.</small>'}
+        <button class="btn sm" data-a="snapNow">📌 Enregistrer une version maintenant</button>
+        <button class="btn" data-a="expFull">⬇ Export complet (avec liens arbitres, inscriptions, journal)</button>
+        <small class="mut">L’export complet permet de reprendre le tournoi sur un autre serveur : importez-le avec « Restaurer une sauvegarde JSON ».</small></div></div>
+      <div class="card"><h3>☁️ Sauvegarde sur GitHub</h3><div class="col">
+        ${!bkData ? '<small class="mut">Chargement…</small>' : bkData.on ? `<small>${bkData.err ? '⚠️ ' + esc(bkData.err) : bkData.last ? '✅ Dernière sauvegarde à ' + new Date(bkData.last).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '⏳ En attente du premier envoi'} · dépôt <b>${esc(bkData.repo)}</b>${bkData.pending ? ' · ' + bkData.pending + ' fichier(s) en attente' : ''}</small><button class="btn" data-a="bkNow">☁️ Sauvegarder maintenant</button><small class="mut">Envoi automatique après chaque saisie (groupé : au plus un envoi toutes les ${bkData.minGapSec || 20} s, GitHub limite à environ 500 envois par heure). Au redémarrage d’un serveur vide, tout est remis en place depuis ce dépôt.</small>` : '<small class="mut">Non configurée. Sur Render (Environment), ajoutez <b>BACKUP_GITHUB_REPO</b> (compte/depot-prive) et <b>BACKUP_GITHUB_TOKEN</b> (jeton GitHub avec droit « Contents : lecture et écriture » sur ce seul dépôt). Le dépôt doit être <b>privé</b>.</small>'}</div></div>
+      <div class="card" style="grid-column:1/-1"><h3>🧾 Journal des modifications</h3><div class="col">
+        ${logData ? (logData.length ? `<div style="max-height:22rem;overflow:auto;display:flex;flex-direction:column;gap:.25rem">${logData.map((l) => `<div class="row" style="gap:.6rem"><span class="mut" style="min-width:3.2em">${new Date(l.ts).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</span><b style="min-width:7em">${esc(l.by)}</b><span>${esc(l.txt)}</span></div>`).join('')}</div>` : '<small class="mut">Aucune modification de score enregistrée pour l’instant.</small>') : '<small class="mut">Chargement…</small>'}
+        <button class="btn sm" data-a="refLog">↻ Actualiser</button></div></div>
       <div class="card"><h3>📜 Éditions & palmarès</h3><div class="col"><small class="mut">Édition en cours : n° ${S.meta.edition || 1}${(S.history || []).length ? ' · ' + S.history.length + ' édition(s) au palmarès' : ''}</small>
         <button class="btn" data-a="archive" ${started() ? '' : 'disabled'}>📜 Enregistrer cette édition au palmarès</button>
         <button class="btn warn" data-a="newEdition" ${started() ? '' : 'disabled'}>➕ Nouvelle édition (garde équipes, réglages et palmarès)</button></div></div>
@@ -890,6 +1113,14 @@
       <div class="card"><h3>Zone sensible</h3><div class="col"><button class="btn bad" data-a="delServer">Supprimer ce tournoi du serveur</button><small class="mut">Les écrans et spectateurs seront déconnectés. Faites d’abord une sauvegarde.</small></div></div>
     </div>`;
   }
+  A.bkNow = async () => { UI.toast('Envoi en cours…', 'ok', 1500); try { const r = await fetch(`/api/t/${ID}/backup`, { method: 'POST', headers: { 'X-Token': token } }); bkData = await r.json(); UI.toast(bkData.err ? bkData.err : 'Sauvegarde envoyée', bkData.err ? 'bad' : 'ok', 5000); } catch (e) { UI.toast('Envoi impossible', 'bad'); } render(true); };
+  A.refLog = () => { logData = null; render(true); };
+  A.snapNow = () => { snapLocal(true); render(true); UI.toast('Version enregistrée', 'ok'); };
+  A.restSnap = (d) => { const z = snaps()[+d.i]; if (!z || !confirm('Revenir à la version de ' + new Date(z.ts).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + ' ? Le tournoi actuel sera remplacé.')) return; snapLocal(true); mutate((s) => { const id = s.id; Object.keys(s).forEach((k) => delete s[k]); Object.assign(s, TP.hydrate(JSON.parse(JSON.stringify(z.state)))); s.id = id; }); UI.toast('Version restaurée', 'ok'); };
+  A.expFull = async () => {
+    try { const r = await fetch(`/api/t/${ID}/export`, { headers: { 'X-Token': token }, cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status); download(`tournoi-complet-${ID}.json`, await r.text(), 'application/json'); }
+    catch (e) { UI.toast('Export impossible : ' + e.message, 'bad', 5000); }
+  };
   A.expJson = () => download(`tournoi-${ID}.json`, JSON.stringify(S, null, 1), 'application/json');
   A.expCsv = () => download(`resultats-${ID}.csv`, csvOut(), 'text/csv;charset=utf-8');
   function importFile(el) {
@@ -898,6 +1129,14 @@
     r.onload = () => {
       try {
         const o = JSON.parse(r.result);
+        if (o && o.format === 'tournoi-pro') {
+          if (!confirm('Cette sauvegarde complète va créer un NOUVEAU tournoi (liens arbitres conservés). Continuer ?')) { el.value = ''; return; }
+          fetch('/api/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: r.result }).then((q) => q.json().then((d) => ({ ok: q.ok, d }))).then(({ ok, d }) => {
+            if (!ok) return UI.toast(d.error || 'Import impossible', 'bad', 5000);
+            remember(d.id, d.token, (o.state && o.state.meta && o.state.meta.name) || 'Tournoi importé'); window.open(`/c/${d.id}#k=${d.token}`, '_blank'); UI.toast('Tournoi importé : nouvel onglet ouvert', 'ok');
+          }).catch(() => UI.toast('Import impossible', 'bad'));
+          el.value = ''; return;
+        }
         if (!o || !o.settings || !Array.isArray(o.matches)) throw new Error('fichier invalide');
         if (!confirm('Remplacer TOUT le tournoi actuel par cette sauvegarde ?')) return;
         mutate((s) => { const id = s.id; Object.keys(s).forEach((k) => delete s[k]); Object.assign(s, TP.hydrate(o)); s.id = id; });
@@ -934,11 +1173,53 @@
     } catch (e) { /* */ }
   }
 
+
+  /* ============ Onglet : Planning visuel (glisser-déposer) ============ */
+  let planSel = null;
+  const absentTxt = (m) => (S.teams.some((t) => t.present) && m.status === 'scheduled' && [m.a, m.b].some((id) => id && !(TP.team(S, id) || {}).present)) ? ' · ⏳ équipe pas encore arrivée' : '';
+  function tabPlanning() {
+    const F = Math.max(1, (S.settings.fields || []).length), ms = S.matches.filter((m) => !m.bye);
+    const slot = (S.settings.matchMin || 15) + (S.settings.breakMin || 0);
+    const times = new Set(ms.filter((m) => m.t != null).map((m) => m.t));
+    let lo = Math.min(...times, 1e9), hi = Math.max(...times, -1);
+    if (hi < 0) { lo = 540; hi = 540 + slot * 3; }
+    for (let t = lo; t <= hi + slot * 2; t += slot) times.add(t);
+    const rowsT = [...times].sort((a, b) => a - b), conf = TP.conflicts(S), bad = new Set(); conf.forEach((c) => { bad.add(c.a); bad.add(c.b); });
+    const chip = (m) => `<div class="pchip ${m.status} ${bad.has(m.id) ? 'bad' : ''} ${planSel === m.id ? 'sel' : ''}" draggable="${m.status === 'scheduled'}" data-pm="${m.id}"><small>${esc(TP.matchLabel(S, m))}${absentTxt(m)}</small><b>${esc(TP.sideName(S, m, 'a'))}</b> – <b>${esc(TP.sideName(S, m, 'b'))}</b></div>`;
+    const grid = rowsT.map((t) => `<div class="prow"><div class="ptime">${TP.fmtT(t)}</div>${Array.from({ length: F }, (_, f) => { const m = ms.find((x) => x.t === t && (x.field == null ? 0 : x.field) === f); return `<div class="pcell ${m ? '' : 'free'}" data-pt="${t}" data-pf="${f}">${m ? chip(m) : '<span class="mut">libre</span>'}</div>`; }).join('')}</div>`).join('');
+    const loose = ms.filter((m) => m.t == null && m.status === 'scheduled' && m.a && m.b);
+    return `<h2 class="sec">🗓️ Planning visuel <small class="mut">glissez un match vers une case — ou touchez un match puis la case</small></h2>
+    ${conf.length ? `<div class="chip bad" style="margin-bottom:.7em">⚠ ${conf.length} conflit(s) : même équipe ou même terrain à la même heure (en rouge)</div>` : '<div class="chip ok" style="margin-bottom:.7em">✔ Aucun conflit</div>'}
+    <div class="card pgrid" style="--F:${F}"><div class="prow ph"><div class="ptime"></div>${Array.from({ length: F }, (_, f) => `<div class="pfh">${esc(TP.fieldName(S, f))}</div>`).join('')}</div>${grid}</div>
+    ${loose.length ? `<div class="card" style="margin-top:1em"><h3>Sans horaire</h3><div class="ptray" data-ptray="1">${loose.map(chip).join('')}</div></div>` : ''}
+    <small class="mut">Seuls les matchs « à venir » se déplacent. Déposer sur un match à venir échange les deux.</small>`;
+  }
+  function placeMatch(id, t, f) {
+    mutate((s) => {
+      const m = TP.match(s, id); if (!m || m.status !== 'scheduled') return;
+      const occ = s.matches.find((x) => !x.bye && x.id !== id && x.t === t && (x.field == null ? 0 : x.field) === f);
+      if (occ && occ.status !== 'scheduled') return UI.toast('Ce créneau est occupé par un match en cours ou terminé', 'warn');
+      if (occ) { occ.t = m.t; occ.field = m.field; }
+      m.t = t; m.field = f;
+    });
+    planSel = null; render();
+  }
+  document.addEventListener('dragstart', (e) => { const c = e.target.closest && e.target.closest('[data-pm]'); if (c) { e.dataTransfer.setData('text/plain', c.dataset.pm); e.dataTransfer.effectAllowed = 'move'; } });
+  document.addEventListener('dragover', (e) => { if (e.target.closest && e.target.closest('[data-pt]')) e.preventDefault(); });
+  document.addEventListener('drop', (e) => { const c = e.target.closest && e.target.closest('[data-pt]'); if (!c) return; e.preventDefault(); placeMatch(e.dataTransfer.getData('text/plain'), +c.dataset.pt, +c.dataset.pf); });
+  document.addEventListener('click', (e) => {
+    if (tab !== 'planning') return;
+    const cell = e.target.closest('[data-pt]'), chipEl = e.target.closest('[data-pm]');
+    if (planSel && cell) return placeMatch(planSel, +cell.dataset.pt, +cell.dataset.pf);
+    if (chipEl) { const m = TP.match(S, chipEl.dataset.pm); if (m && m.status === 'scheduled') { planSel = planSel === m.id ? null : m.id; render(); } }
+  });
+
   /* ============ Rendu principal ============ */
-  const TABS = { live: tabLive, teams: tabTeams, inbox: tabInbox, settings: tabSettings, matches: tabMatches, tables: tabTables, bracket: tabBracket, display: tabDisplay, share: tabShare, data: tabData };
+  const TABS = { live: tabLive, teams: tabTeams, inbox: tabInbox, settings: tabSettings, matches: tabMatches, planning: tabPlanning, tables: tabTables, bracket: tabBracket, display: tabDisplay, share: tabShare, data: tabData };
   function render(remote) {
     if (!S) return;
     updateHeader();
+    if (document.getElementById('rbBody')) rbRender();
     const ae = document.activeElement;
     if (remote && ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && $('#main').contains(ae)) return; // ne pas casser la saisie en cours
     if (!TABS[tab] || (tab === 'bracket' && !visibleTabs().some((t) => t[0] === 'bracket'))) tab = 'live';
@@ -974,7 +1255,7 @@
     const h = new URLSearchParams(location.hash.slice(1));
     token = h.get('k') || localStorage.getItem('tp_token_' + ID);
     if (h.get('k')) { localStorage.setItem('tp_token_' + ID, h.get('k')); history.replaceState(null, '', location.pathname); }
-    if (!token) return fatal('Lien de contrôle incomplet', 'Ouvrez le lien complet (avec la clé) obtenu à la création du tournoi, ou depuis « Mes tournois » sur la page d’accueil.');
+    if (!token) { document.body.innerHTML = '<div id="lgroot"></div>'; return UI.login(document.getElementById('lgroot'), ID, { msg: 'Ce lien est incomplet. Saisissez votre code de reconnexion (animateur ou co-animateur).' }); }
     let r;
     try { r = await fetch('/api/t/' + ID, { cache: 'no-store' }); } catch (e) { r = { status: 0 }; }
     if (r.status === 0) {
