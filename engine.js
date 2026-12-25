@@ -75,7 +75,7 @@
       // Suisse
       swissRounds: 4, swissFirst: 'random', swissBye: 'win',
       // Planning
-      schedule: true, date: '', autoShift: true, shiftTol: 3, callUpOn: true, callUpMin: 5, startTime: '09:00', lunchStart: '12:30', lunchMin: 0, fields: ['Terrain 1'], matchMin: 15, breakMin: 5, restGap: 1, koPauseMin: 15,
+      schedule: true, date: '', autoShift: true, shiftTol: 3, callUpOn: true, callUpMin: 5, startTime: '09:00', lunchStart: '12:30', lunchMin: 0, fields: ['Terrain 1'], matchMin: 15, koMin: 0, r16Min: 0, qfMin: 0, sfMin: 0, thirdMin: 0, finalMin: 0, breakMin: 5, restGap: 1, koPauseMin: 15,
       // Match en direct
       periods: sp.periods, periodMin: sp.pmin, clockDown: false, clockContinuous: true, trackScorers: true, askScorer: false, cards: true, autoEndAt: sp.auto,
       // Inscriptions, capitaines, joueurs, public
@@ -683,24 +683,43 @@
     if (S.schedule) {
       const playable = created.filter((m) => !m.bye);
       const prev = state.matches.filter((m) => m.t != null && !created.includes(m));
-      const start = prev.length ? Math.max(...prev.map((m) => m.t)) + S.matchMin + S.breakMin : TP.parseT(S.startTime);
+      const start = prev.length ? Math.max(...prev.map((m) => m.t + TP.matchDur(state, m))) + S.breakMin : TP.parseT(S.startTime);
       TP.assignSlots(state, playable, start, { restGap: 0 });
     }
     if (sw.round > 1) state.event = { id: uid('e'), type: 'phase', ts: Date.now(), title: 'Ronde ' + sw.round, sub: 'Nouveaux appariements' };
     return { ok: true };
   };
 
+  /* Durée planifiée d'un match (minutes) : poules = « Durée d'un match », phase finale = koMin, puis surcharges par tour.
+     0 / vide = même durée que la phase précédente. Le chronomètre, le programme, les arbitres et la prévision de fin s'appuient tous dessus. */
+  TP.matchDur = (S, m) => {
+    const x = S.settings, base = +x.matchMin || 15, ko = +x.koMin || base;
+    if (!m || m.stage !== 'ko') return base;
+    const t = TP.tie(S, m.tie); if (!t) return ko;
+    if (t.kind === 'third' || t.kind === 'place') return +x.thirdMin || ko;
+    const R = Math.max(0, ...(S.ties || []).filter((k) => k.kind === 'main' && (k.br || 'W') === 'W').map((k) => k.round)) + 1, left = Math.pow(2, Math.max(1, R - (t.round || 0)));
+    if (left <= 2 || /^Finale/.test(t.name || '')) return +x.finalMin || ko;
+    if (left === 4) return +x.sfMin || ko;
+    if (left === 8) return +x.qfMin || ko;
+    if (left === 16) return +x.r16Min || ko;
+    return ko;
+  };
+  TP.periodMinOf = (S, m) => TP.matchDur(S, m) / Math.max(1, S.settings.periods || 1);
+  TP.matchEnd = (S, m) => (m.t == null ? null : m.t + TP.matchDur(S, m));
+
   /* ============ Planning ============ */
   // Place les matchs dans des créneaux (un par terrain). Retourne l'heure de fin du dernier créneau.
   TP.assignSlots = (state, list, startMin, o) => {
     const S = state.settings;
     o = o || {};
-    const F = Math.max(1, (S.fields || []).length), slot = S.matchMin + S.breakMin;
+    const F = Math.max(1, (S.fields || []).length);
     const rest = o.restGap != null ? o.restGap : S.restGap;
     const rem = list.slice(), last = {};
     let s = 0;
     const lS = TP.parseT(S.lunchStart || '12:30'), lE = lS + Math.max(0, +S.lunchMin || 0), Ts = [];
-    const tAt = (k) => { while (Ts.length <= k) { let c = Ts.length ? Ts[Ts.length - 1] + slot : startMin; if (lE > lS && c < lE && c + S.matchMin > lS) c = lE; Ts.push(c); } return Ts[k]; };
+    let slotDur = [];
+    const tAt = (k) => { while (Ts.length <= k) { const i = Ts.length; let c = i ? Ts[i - 1] + (slotDur[i - 1] || S.matchMin) + S.breakMin : startMin; const d = slotDur[i] || S.matchMin; if (lE > lS && c < lE && c + d > lS) c = lE; Ts.push(c); } return Ts[k]; };
+    const plan = [];
     while (rem.length && s < 5000) {
       const picked = [], busy = new Set();
       for (const relax of [false, true]) {
@@ -714,12 +733,92 @@
         }
         if (picked.length) break;
       }
-      picked.forEach((m, k) => { m.t = tAt(s); m.field = k; [m.a, m.b].filter(Boolean).forEach((t) => (last[t] = s)); rem.splice(rem.indexOf(m), 1); });
+      picked.forEach((m) => { [m.a, m.b].filter(Boolean).forEach((t) => (last[t] = s)); rem.splice(rem.indexOf(m), 1); });
+      plan.push(picked);
       s++;
     }
-    return tAt(Math.max(0, s - 1)) + S.matchMin;
+    // Équité : en phase de poules, chaque équipe attend (à peu près) le même temps entre ses matchs
+    if (o.restGap == null && o.fair !== false && list.length >= 4 && list.every((m) => m.stage === 'group')) TP.balanceRest(plan, F, rest);
+    slotDur = plan.map((picked) => Math.max(...picked.map((m) => TP.matchDur(state, m)), 1));
+    plan.forEach((picked, k) => picked.forEach((m, f) => { m.t = tAt(k); m.field = f; }));
+    return tAt(Math.max(0, plan.length - 1)) + (slotDur[plan.length - 1] || S.matchMin);
   };
 
+  /* Répartition équitable du repos. plan = tableau de créneaux (listes de matchs, au plus F par créneau).
+     Recuit simulé déterministe : on échange / déplace des matchs pour que, pour chaque équipe, les écarts entre
+     ses matchs soient les plus réguliers possible (et égaux d'une équipe à l'autre), sans jamais jouer deux fois
+     dans le même créneau et en respectant le repos minimum (rest). L'ordre des journées d'une poule est gardé autant que possible. */
+  TP.balanceRest = (plan, F, rest) => {
+    const L = plan.length; if (L < 3) return plan;
+    const ms = []; plan.forEach((sl, k) => sl.forEach((m) => { m._i = ms.length; ms.push(m); }));
+    const n = ms.length, slot = new Array(n), cnt = new Array(L).fill(0), bySlot = plan.map(() => []);
+    ms.forEach((m) => { slot[m._i] = m._s = plan.findIndex((sl) => sl.includes(m)); cnt[slot[m._i]]++; bySlot[slot[m._i]].push(m._i); });
+    const teamsOf = ms.map((m) => [m.a, m.b].filter(Boolean));
+    const tm = {}; ms.forEach((m, i) => teamsOf[i].forEach((t) => (tm[t] = tm[t] || []).push(i)));
+    const K = {}; Object.keys(tm).forEach((t) => (K[t] = tm[t].length));
+    const minGap = Math.max(1, (rest || 0) + 1);
+    const teamCost = (t) => {
+      const k = K[t]; if (k < 2) return 0;
+      const ss = tm[t].map((i) => slot[i]).sort((x, y) => x - y), G = L / k, h = Math.max(0, (G - 1) / 2);
+      let c = 0.5 * ((ss[0] - h) ** 2 + ((L - 1 - ss[k - 1]) - h) ** 2);
+      for (let j = 1; j < k; j++) { const g = ss[j] - ss[j - 1]; c += (g - G) ** 2; if (g < minGap) c += 200 * (minGap - g) ** 2; }
+      return c;
+    };
+    const groupOf = ms.map((m) => (m.group == null ? -1 : m.group));
+    const invCost = (i) => { // journées dans le désordre au sein de la même poule
+      let c = 0; for (let j = 0; j < n; j++) if (j !== i && groupOf[j] === groupOf[i] && groupOf[i] >= 0) {
+        const dr = ms[i].round - ms[j].round, ds = slot[i] - slot[j]; if (dr * ds < 0) c += 0.6 * Math.min(2, Math.abs(dr));
+      } return c;
+    };
+    const clash = (i, sl, ignore) => bySlot[sl].some((j) => j !== ignore && teamsOf[j].some((t) => teamsOf[i].includes(t)));
+    let seed = (n * 2654435761 + L * 97) >>> 0; const rnd = () => { seed = (seed + 0x6D2B79F5) >>> 0; let x = seed; x = Math.imul(x ^ (x >>> 15), x | 1); x ^= x + Math.imul(x ^ (x >>> 7), x | 61); return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+    const aff = (i, j) => { const set = new Set(teamsOf[i].concat(j == null ? [] : teamsOf[j])); return [...set]; };
+    const total = (ts, i, j) => ts.reduce((a, t) => a + teamCost(t), 0) + invCost(i) + (j == null ? 0 : invCost(j));
+    const ITER = Math.min(60000, 500 * n + 4000); let T = 8;
+    const best = { cost: Infinity, slot: null };
+    let cur = 0; Object.keys(tm).forEach((t) => (cur += teamCost(t))); ms.forEach((m, i) => (cur += invCost(i) / 2));
+    const snap = () => { if (cur < best.cost) { best.cost = cur; best.slot = slot.slice(); } };
+    snap();
+    for (let it = 0; it < ITER; it++) {
+      T = 8 * (1 - it / ITER) + 0.02;
+      const i = (rnd() * n) | 0;
+      if (rnd() < 0.75) { // échange avec un match d'un autre créneau
+        const j = (rnd() * n) | 0, si = slot[i], sj = slot[j]; if (si === sj) continue;
+        if (clash(i, sj, j) || clash(j, si, i)) continue;
+        const ts = aff(i, j), before = total(ts, i, j);
+        slot[i] = sj; slot[j] = si;
+        const d = total(ts, i, j) - before;
+        if (d <= 0 || rnd() < Math.exp(-d / T)) { bySlot[si][bySlot[si].indexOf(i)] = j; bySlot[sj][bySlot[sj].indexOf(j)] = i; cur += d; snap(); }
+        else { slot[i] = si; slot[j] = sj; }
+      } else { // déplacement vers un créneau qui a de la place
+        const sj = (rnd() * L) | 0, si = slot[i]; if (si === sj || cnt[sj] >= F || clash(i, sj, -1)) continue;
+        const ts = aff(i, null), before = total(ts, i, null);
+        slot[i] = sj;
+        const d = total(ts, i, null) - before;
+        if (d <= 0 || rnd() < Math.exp(-d / T)) { bySlot[si].splice(bySlot[si].indexOf(i), 1); bySlot[sj].push(i); cnt[si]--; cnt[sj]++; cur += d; snap(); }
+        else slot[i] = si;
+      }
+    }
+    const out = plan.map(() => []); ms.forEach((m, i) => out[best.slot[i]].push(m));
+    // on retire les créneaux vides éventuels en fin de plan uniquement (pas de trou au milieu)
+    plan.length = 0; out.forEach((sl) => plan.push(sl)); while (plan.length && !plan[plan.length - 1].length) plan.pop();
+    ms.forEach((m) => { delete m._i; delete m._s; });
+    return plan;
+  };
+
+  /* Équité du repos : minutes d'attente entre la fin d'un match et le début du suivant, par équipe (matchs de poule/championnat non terminés compris) */
+  TP.restStats = (S) => {
+    const by = {}; S.matches.forEach((m) => { if (m.bye || m.t == null || m.stage === 'ko') return; [m.a, m.b].filter(Boolean).forEach((t) => (by[t] = by[t] || []).push([m.t, TP.matchDur(S, m)])); });
+    const teams = [], all = [];
+    Object.keys(by).forEach((id) => {
+      const ts = by[id].sort((a, b) => a[0] - b[0]), g = []; for (let i = 1; i < ts.length; i++) g.push(Math.max(0, ts[i][0] - ts[i - 1][0] - ts[i - 1][1]));
+      if (!g.length) return; g.forEach((x) => all.push(x));
+      teams.push({ id, n: ts.length, min: Math.min(...g), max: Math.max(...g), avg: Math.round(g.reduce((a, b) => a + b, 0) / g.length), first: ts[0][0] });
+    });
+    if (!all.length) return null;
+    teams.sort((a, b) => a.avg - b.avg);
+    return { teams, min: Math.min(...all), max: Math.max(...all), spread: Math.max(...teams.map((t) => t.avg)) - Math.min(...teams.map((t) => t.avg)) };
+  };
   // Estimation du programme : { slots, end, lunch } pour n matchs
   TP.estimateProgram = (S, n) => {
     const F = Math.max(1, (S.fields || []).length), slot = S.matchMin + S.breakMin, slots = Math.ceil(n / F);
@@ -745,7 +844,7 @@
     if (!S.schedule) return;
     const ko = state.matches.filter((m) => m.stage === 'ko');
     const prev = state.matches.filter((m) => m.stage !== 'ko' && m.t != null);
-    let start = startAt != null ? startAt : prev.length ? Math.max(...prev.map((m) => m.t)) + S.matchMin + S.koPauseMin : TP.parseT(S.startTime);
+    let start = startAt != null ? startAt : prev.length ? Math.max(...prev.map((m) => m.t + TP.matchDur(state, m))) + S.koPauseMin : TP.parseT(S.startTime);
     koBlocks(ko).forEach((block) => { const end = TP.assignSlots(state, block, start, { restGap: 0 }); start = end + S.breakMin; });
   };
 
@@ -884,8 +983,8 @@
   TP.fmtClock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return pad(Math.floor(s / 60)) + ':' + pad(s % 60); };
   // Minutes restantes avant la fin du temps réglementaire d'un match en cours
   TP.remainingMin = (S, m, now) => {
-    const x = S.settings, total = (x.periods || 1) * (x.periodMin || 0) || x.matchMin || 15, ms = TP.clockMs(m, now) / 60000;
-    const el = x.clockContinuous ? ms : ((m.clock.period || 1) - 1) * (x.periodMin || 0) + ms;
+    const x = S.settings, total = TP.matchDur(S, m), ms = TP.clockMs(m, now) / 60000;
+    const el = x.clockContinuous ? ms : ((m.clock.period || 1) - 1) * TP.periodMinOf(S, m) + ms;
     return total - el;
   };
   /* ============ Arbitres ============ */
@@ -920,7 +1019,7 @@
      mode 'list' : arbitres de la liste (S.refs) · mode 'teams' : les équipes s'arbitrent entre elles (jamais sur leur propre match ni en même temps).
      keep : conserve les affectations déjà faites. Renvoie { done, missing, perRef } */
   TP.assignReferees = (S, mode, keep) => {
-    const x = S.settings, mm = (x.periods || 1) * (x.periodMin || 0) || x.matchMin || 15;
+    const x = S.settings;
     const todo = S.matches.filter((m) => !m.bye && m.t != null && m.status === 'scheduled' && m.a !== undefined).sort(TP.sortByTime);
     if (!keep) todo.forEach((m) => { delete m.ref; delete m.refTeam; });
     const pool = mode === 'teams' ? S.teams.map((t) => ({ id: t.id, field: null })) : (S.refs || []).map((r) => ({ id: r.id, field: r.field == null ? null : r.field, avail: r.avail }));
@@ -930,13 +1029,14 @@
     // créneaux déjà occupés : arbitrages existants, et (équipes) matchs joués par l'équipe
     S.matches.forEach((m) => {
       if (m.bye || m.t == null) return;
-      if (mode === 'teams') [m.a, m.b].forEach((id) => { if (id && busy[id]) busy[id].push([m.t, m.t + mm, 'play']); });
-      const id = m[key]; if (id && busy[id] && (keep || m.status !== 'scheduled')) { busy[id].push([m.t, m.t + mm, 'ref']); load[id]++; }
+      const dm = TP.matchDur(S, m);
+      if (mode === 'teams') [m.a, m.b].forEach((id) => { if (id && busy[id]) busy[id].push([m.t, m.t + dm, 'play']); });
+      const id = m[key]; if (id && busy[id] && (keep || m.status !== 'scheduled')) { busy[id].push([m.t, m.t + dm, 'ref']); load[id]++; }
     });
     let done = 0, missing = 0;
     todo.forEach((m) => {
       if (m[key]) return;
-      const iv = [m.t, m.t + mm];
+      const mm = TP.matchDur(S, m), iv = [m.t, m.t + mm];
       let best = null, bs = Infinity;
       pool.forEach((c, i) => {
         if (mode === 'teams' && (c.id === m.a || c.id === m.b)) return;
@@ -955,12 +1055,12 @@
   };
   /* Affectation manuelle (glisser-déposer) : renvoie la liste des problèmes (vide = tout va bien). kind 'ref' (liste) ou 'team' (équipes). */
   TP.refConflicts = (S, m, kind, id) => {
-    const x = S.settings, mm = (x.periods || 1) * (x.periodMin || 0) || x.matchMin || 15, out = [];
+    const out = [];
     if (m.t == null) return out;
-    const iv = [m.t, m.t + mm], ov = (a, b) => a[0] < b[1] && b[0] < a[1], key = kind === 'team' ? 'refTeam' : 'ref';
+    const iv = [m.t, m.t + TP.matchDur(S, m)], ov = (a, b) => a[0] < b[1] && b[0] < a[1], key = kind === 'team' ? 'refTeam' : 'ref';
     if (kind === 'team') {
       if (id === m.a || id === m.b) out.push('joue ce match');
-      S.matches.forEach((o) => { if (o.id !== m.id && !o.bye && o.t != null && (o.a === id || o.b === id) && ov([o.t, o.t + mm], iv)) out.push('joue à ' + TP.fmtT(o.t)); });
+      S.matches.forEach((o) => { if (o.id !== m.id && !o.bye && o.t != null && (o.a === id || o.b === id) && ov([o.t, o.t + TP.matchDur(S, o)], iv)) out.push('joue à ' + TP.fmtT(o.t)); });
     } else {
       const r = (S.refs || []).find((q) => q.id === id);
       if (r) {
@@ -968,7 +1068,7 @@
         if (r.avail && r.avail.length && !r.avail.some((w) => iv[0] >= w[0] && iv[1] <= w[1])) out.push('indisponible');
       }
     }
-    S.matches.forEach((o) => { if (o.id !== m.id && !o.bye && o.t != null && o[key] === id && ov([o.t, o.t + mm], iv)) out.push('déjà arbitre à ' + TP.fmtT(o.t)); });
+    S.matches.forEach((o) => { if (o.id !== m.id && !o.bye && o.t != null && o[key] === id && ov([o.t, o.t + TP.matchDur(S, o)], iv)) out.push('déjà arbitre à ' + TP.fmtT(o.t)); });
     return out;
   };
   TP.assignRef = (S, mid, kind, id) => {
@@ -980,14 +1080,13 @@
   // Prévision de fin : dernier match non terminé + retard actuel (nowMin = minutes depuis minuit, heure locale)
   TP.forecastEnd = (S, now, nowMin) => {
     if (nowMin == null || isNaN(nowMin) || S.phase === 'setup') return null;
-    const x = S.settings, mm = (x.periods || 1) * (x.periodMin || 0) || x.matchMin || 15;
     const rest = S.matches.filter((m) => m.status !== 'done' && !m.bye && !m.forfeit && m.t != null);
     const live = S.matches.filter((m) => m.status === 'live');
     if (!rest.length && !live.length) return null;
     let delay = 0;
     rest.forEach((m) => { if (m.status === 'scheduled' && m.t < nowMin) delay = Math.max(delay, nowMin - m.t); });
     let end = 0;
-    rest.forEach((m) => { if (m.status === 'scheduled') end = Math.max(end, m.t + delay + mm); });
+    rest.forEach((m) => { if (m.status === 'scheduled') end = Math.max(end, m.t + delay + TP.matchDur(S, m)); });
     live.forEach((m) => { end = Math.max(end, nowMin + Math.max(0, TP.remainingMin(S, m, now))); });
     return end ? { end: Math.round(end), delay: Math.round(delay) } : null;
   };
@@ -1013,7 +1112,7 @@
   TP.clockText = (S, m, now) => {
     const x = S.settings, ms = TP.clockMs(m, now);
     if (!x.clockDown) return TP.fmtClock(ms);
-    const bound = (x.clockContinuous ? m.clock.period : 1) * x.periodMin * 60000, rem = bound - ms;
+    const bound = (x.clockContinuous ? m.clock.period : 1) * TP.periodMinOf(S, m) * 60000, rem = bound - ms;
     return rem >= 0 ? TP.fmtClock(rem) : '+' + TP.fmtClock(-rem);
   };
   TP.periodLabel = (S, p) => {
@@ -1047,7 +1146,7 @@
     nextPeriod(S, id, now) {
       const m = TP.match(S, id); if (!m) return;
       m.clock.period++;
-      m.clock.acc = S.settings.clockContinuous ? (m.clock.period - 1) * S.settings.periodMin * 60000 : 0;
+      m.clock.acc = S.settings.clockContinuous ? (m.clock.period - 1) * TP.periodMinOf(S, m) * 60000 : 0;
       m.clock.run = true; m.clock.at = now;
       ev(S, { type: 'period', ts: now, matchId: id, title: TP.periodLabel(S, m.clock.period) || 'Reprise', sub: TP.sideName(S, m, 'a') + ' ' + (m.sa || 0) + ' - ' + (m.sb || 0) + ' ' + TP.sideName(S, m, 'b') });
     },

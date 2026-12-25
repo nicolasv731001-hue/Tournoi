@@ -163,3 +163,9 @@ Chaque personne a un **code court** : animateur (8 caractères, onglet Partage �
   - bouton 🕒 pour modifier les disponibilités et le terrain d'un arbitre ;
   - **tableau de glisser-déposer** (Partage → Affecter par glisser-déposer) : on glisse un arbitre ou une équipe sur un match, ou on touche le nom puis le match ; les conflits sont signalés (indisponible, autre terrain, déjà pris à la même heure, joue ce match) ;
   - équipes arbitres à tour de rôle : charge égale, jamais sur son propre match, jamais pendant qu'elle joue (résumé de la rotation affiché).
+
+- **Repos équitable (programme)** : à la création du programme, la répartition des matchs de poule est optimisée pour que chaque équipe attende à peu près le même temps entre ses matchs (pas de double match sans repos quand c'est évitable, écarts d'attente réduits d'une équipe à l'autre). L'onglet Planning affiche le repos mini / maxi / écart moyen, le détail par équipe et un bouton « Rééquilibrer les matchs à venir » (les matchs joués ou en cours ne bougent pas). Limite mathématique : un groupe de 3 ou un nombre impair d'équipes impose qu'une équipe attende plus longtemps qu'une autre.
+
+## v9.5 — Durée planifiée par phase
+
+La **durée d'un match** est celle du programme (Paramètres → Planning) et elle peut changer selon la phase : durée en poule, durée de la phase finale, finale, et en option huitièmes / quarts / demi-finales / 3e place (0 = même durée que la phase précédente). Exemple futsal : 5 min en poule, 10 min à partir des quarts, 15 min en finale. Le programme, le chronomètre (chaque période = durée ÷ nombre de périodes), les arbitres, le repos entre les matchs et la prévision de fin utilisent tous cette durée. Les réglages communs aux catégories (page événement) proposent aussi la durée de la phase finale et de la finale.

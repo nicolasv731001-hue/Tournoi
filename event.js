@@ -46,7 +46,7 @@
     const f = (label, k, type, d, extra) => `<label class="f" style="display:block;margin-top:.5rem">${label}<input type="${type}" data-com="${k}" value="${cv(k, d)}" ${extra || ''} style="display:block;width:100%"></label>`;
     let h = `<h2>⚙️ Réglages communs <small class="mut">appliqués à toutes les catégories d’un coup</small></h2><details class="mcard" id="comBox" ${comOpen ? 'open' : ''}><summary style="cursor:pointer;font-weight:700">Terrains, horaires, pause de midi, thème, partenaires</summary>
       <label class="f" style="display:block;margin-top:.5rem">Terrains (un par ligne)<textarea data-com="fields" rows="3" style="display:block;width:100%">${cv('fields', 'Terrain 1\nTerrain 2')}</textarea></label>
-      ${f('Date', 'date', 'date', '')}${f('Heure de début', 'startTime', 'time', '09:00')}${f('Durée d’un match (min)', 'matchMin', 'number', '15', 'min="1" max="240"')}${f('Pause entre deux matchs (min)', 'breakMin', 'number', '5', 'min="0" max="120"')}${f('Pause de midi : début', 'lunchStart', 'time', '12:30')}${f('Pause de midi : durée (min, 0 = aucune)', 'lunchMin', 'number', '0', 'min="0" max="240"')}${f('Lieu', 'location', 'text', '', 'maxlength="60"')}${f('Organisateur', 'organizer', 'text', '', 'maxlength="60"')}
+      ${f('Date', 'date', 'date', '')}${f('Heure de début', 'startTime', 'time', '09:00')}${f('Durée d’un match de poule (min)', 'matchMin', 'number', '15', 'min="1" max="240"')}${f('Phase finale : durée d’un match (min, 0 = comme la poule)', 'koMin', 'number', '0', 'min="0" max="240"')}${f('Finale : durée (min, 0 = comme la phase finale)', 'finalMin', 'number', '0', 'min="0" max="240"')}${f('Pause entre deux matchs (min)', 'breakMin', 'number', '5', 'min="0" max="120"')}${f('Pause de midi : début', 'lunchStart', 'time', '12:30')}${f('Pause de midi : durée (min, 0 = aucune)', 'lunchMin', 'number', '0', 'min="0" max="240"')}${f('Lieu', 'location', 'text', '', 'maxlength="60"')}${f('Organisateur', 'organizer', 'text', '', 'maxlength="60"')}
       <label class="f" style="display:block;margin-top:.5rem">Thème<select data-com="theme" style="display:block;width:100%">${THEMES.map(([v, l]) => `<option value="${v}" ${COM.theme === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f" style="display:block;margin-top:.5rem">Partenaires (un par ligne : texte ou adresse https:// d’un logo — vide = ne pas changer)<textarea data-com="sponsors" rows="3" style="display:block;width:100%">${cv('sponsors', '')}</textarea></label>
       <label style="display:block;margin-top:.5rem"><input type="checkbox" data-com="sponsorBand" ${COM.sponsorBand ? 'checked' : ''}> Bandeau de partenaires qui défile en bas de l’écran</label>
@@ -80,7 +80,7 @@
     }
     if (e.target.id === 'comApply') {
       const g = COM, body = { settings: {}, meta: {} };
-      ['startTime', 'lunchStart', 'matchMin', 'breakMin', 'lunchMin', 'date'].forEach((k) => { if (g[k] != null && g[k] !== '') body.settings[k] = g[k]; });
+      ['startTime', 'lunchStart', 'matchMin', 'koMin', 'finalMin', 'breakMin', 'lunchMin', 'date'].forEach((k) => { if (g[k] != null && g[k] !== '') body.settings[k] = g[k]; });
       if (g.fields && g.fields.trim()) body.settings.fields = g.fields.split(/\n/).map((x) => x.trim()).filter(Boolean);
       ['location', 'organizer'].forEach((k) => { if (g[k]) body.meta[k] = g[k]; });
       if (g.theme) body.theme = g.theme;

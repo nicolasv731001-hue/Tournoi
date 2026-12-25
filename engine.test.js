@@ -212,7 +212,7 @@ ok('chrono : pause/reprise/période', () => {
   TP.act.pause(S, m.id, 90000);
   assert.strictEqual(TP.clockMs(m, 500000), 90000);
   TP.act.nextPeriod(S, m.id, 600000);
-  assert.strictEqual(TP.clockMs(m, 600000), S.settings.periodMin * 60000);
+  assert.strictEqual(TP.clockMs(m, 600000), TP.periodMinOf(S, m) * 60000);
   assert.strictEqual(TP.periodLabel(S, 2), '2e mi-temps');
 });
 
@@ -370,7 +370,7 @@ ok('disponibilités des arbitres', () => {
   const ts = S.matches.filter((m) => m.t != null).map((m) => m.t), lo = Math.min(...ts), hi = Math.max(...ts);
   const mid = Math.floor((lo + hi) / 2);
   S.refs = [{ id: 'r1', name: 'Matin', field: null, avail: [[0, mid]] }, { id: 'r2', name: 'Après-midi', field: null, avail: [[mid, 1440]] }];
-  const mm = (S.settings.periods || 1) * (S.settings.periodMin || 0) || S.settings.matchMin || 15;
+  const mm = S.settings.matchMin || 15;
   TP.assignReferees(S, 'list');
   S.matches.filter((m) => m.ref).forEach((m) => { const r = S.refs.find((q) => q.id === m.ref); assert.ok(m.t >= r.avail[0][0] && m.t + mm <= r.avail[0][1], 'hors dispo'); });
   // affectation manuelle + conflits
@@ -379,6 +379,49 @@ ok('disponibilités des arbitres', () => {
   assert.ok(TP.assignRef(S, m1.id, 'ref', 'r2').includes('indisponible'));
   assert.ok(TP.assignRef(S, m2.id, 'team', m2.a).includes('joue ce match'));
   assert.deepStrictEqual(TP.assignRef(S, m1.id, 'ref', null), []); assert.ok(!m1.ref && !m1.refTeam);
+});
+
+ok('repos équitable entre les matchs', () => {
+  const cfg = [[8, 1, 1], [12, 3, 2], [16, 4, 3], [16, 4, 4], [20, 4, 3], [10, 2, 2], [9, 3, 1]];
+  cfg.forEach(([n, g, f]) => {
+    const S = TP.newState({ name: 'T', sport: 'football', format: 'groups' }); S.settings.nbGroups = g; S.settings.koEnabled = false;
+    S.settings.fields = Array.from({ length: f }, (_, i) => 'T' + (i + 1)); S.teams = []; for (let i = 0; i < n; i++) TP.addTeam(S, 'E' + (i + 1));
+    assert.ok(TP.start(S).ok);
+    const ms = S.matches.filter((m) => !m.bye);
+    assert.strictEqual(TP.conflicts(S).length, 0, 'conflit ' + n + '/' + g + '/' + f);
+    ms.forEach((m) => { assert.ok(m.t != null && m.field >= 0 && m.field < f, 'créneau'); });
+    const pairs = new Set(ms.map((m) => [m.a, m.b].sort().join('|'))); assert.strictEqual(pairs.size, ms.length, 'chaque rencontre une seule fois');
+    const rs = TP.restStats(S); assert.ok(rs);
+    if (n >= 12 && f <= 3) assert.ok(rs.min >= 1, 'enchaînement sans repos ' + n + '/' + g + '/' + f);
+    assert.ok(rs.spread <= (S.settings.matchMin + S.settings.breakMin) * 3.5, 'écart de repos trop grand ' + n + '/' + g + '/' + f + ' : ' + rs.spread);
+  });
+  // le rééquilibrage ne touche pas aux matchs terminés
+  const S = TP.newState({ name: 'T', sport: 'football', format: 'groups' }); S.settings.nbGroups = 2; S.settings.koEnabled = false; TP.demoTeams(S, 8); TP.start(S);
+  const first = S.matches.find((m) => m.t != null), t0 = first.t; first.status = 'done'; first.score = { a: 1, b: 0 };
+  assert.ok(TP.reschedule(S) > 0); assert.strictEqual(first.t, t0);
+});
+
+ok('durée planifiée par phase (poule 5 · quarts 10 · finale 15)', () => {
+  const S = TP.newState({ name: 'Futsal', sport: 'football', format: 'groups' });
+  Object.assign(S.settings, { nbGroups: 4, qualPerGroup: 2, koEnabled: true, fields: ['A', 'B'], matchMin: 5, breakMin: 2, koMin: 10, finalMin: 15, periods: 1, koPauseMin: 10 });
+  S.teams = []; for (let i = 0; i < 16; i++) TP.addTeam(S, 'E' + (i + 1)); TP.start(S);
+  const g = S.matches.filter((m) => m.stage === 'group'); g.forEach((m) => assert.strictEqual(TP.matchDur(S, m), 5));
+  // créneaux de poule espacés de 5 + 2 min
+  const ts = [...new Set(g.map((m) => m.t))].sort((a, b) => a - b); for (let i = 1; i < ts.length; i++) assert.ok(ts[i] - ts[i - 1] >= 7);
+  g.forEach((m, i) => { m.status = 'done'; m.sa = (i % 3) + 1; m.sb = i % 2; m.score = { a: m.sa, b: m.sb }; });
+  assert.ok(TP.genKO(S).ok);
+  const ko = S.matches.filter((m) => m.stage === 'ko'), name = (m) => TP.tie(S, m.tie).name;
+  ko.filter((m) => /^Quart/.test(name(m)) || /^Demi/.test(name(m))).forEach((m) => assert.strictEqual(TP.matchDur(S, m), 10));
+  const fin = ko.find((m) => /^Finale/.test(name(m))); assert.strictEqual(TP.matchDur(S, fin), 15);
+  // aucun chevauchement sur un même terrain, la finale vient après la fin de tous les matchs précédents + pause
+  ko.forEach((m) => ko.forEach((o) => { if (m !== o && m.field === o.field) assert.ok(m.t + TP.matchDur(S, m) <= o.t || o.t + TP.matchDur(S, o) <= m.t, 'chevauchement'); }));
+  const lastGroupEnd = Math.max(...g.map((m) => TP.matchEnd(S, m))); assert.ok(Math.min(...ko.map((m) => m.t)) >= lastGroupEnd + 10);
+  // le chrono suit la durée planifiée
+  TP.act.start(S, fin.id, 0); assert.ok(Math.abs(TP.remainingMin(S, fin, 5 * 60000) - 10) < 1e-9);
+  // 0 = même durée que la phase précédente
+  S.settings.finalMin = 0; assert.strictEqual(TP.matchDur(S, fin), 10); S.settings.koMin = 0; assert.strictEqual(TP.matchDur(S, fin), 5);
+  // 2 périodes : chaque période = durée / 2
+  S.settings.matchMin = 20; S.settings.periods = 2; assert.strictEqual(TP.periodMinOf(S, g[0]), 10);
 });
 
 console.log(`\n${n} tests OK`);

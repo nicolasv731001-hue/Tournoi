@@ -294,6 +294,8 @@ async function eventApi(req, res, u) {
         if (g.startTime != null) S.settings.startTime = hhmm(g.startTime, S.settings.startTime);
         if (g.lunchStart != null) S.settings.lunchStart = hhmm(g.lunchStart, S.settings.lunchStart);
         if (g.matchMin != null) S.settings.matchMin = num(g.matchMin, 1, 240, S.settings.matchMin);
+        if (g.koMin != null) S.settings.koMin = num(g.koMin, 0, 240, S.settings.koMin || 0);
+        if (g.finalMin != null) S.settings.finalMin = num(g.finalMin, 0, 240, S.settings.finalMin || 0);
         if (g.breakMin != null) S.settings.breakMin = num(g.breakMin, 0, 120, S.settings.breakMin);
         if (g.lunchMin != null) S.settings.lunchMin = num(g.lunchMin, 0, 240, S.settings.lunchMin);
         if (g.date != null) S.settings.date = clean(g.date, 10);

@@ -209,7 +209,7 @@
     let koM = 0;
     if (x.format === 'groups' && x.koEnabled) { const q = x.nbGroups * x.qualPerGroup + x.wildcards; if (q >= 2) koM = (q - 1) * x.koLegs + (x.placement !== 'none' && q >= 4 ? 1 : 0); }
     const ts = c.matches.filter((m) => m.t != null).map((m) => m.t);
-    return { n: c.matches.length, koM, end: ts.length ? Math.max(...ts) + x.matchMin : null };
+    return { n: c.matches.length, koM, end: ts.length ? Math.max(...c.matches.filter((m) => m.t != null).map((m) => m.t + TP.matchDur(c, m))) : null };
   }
 
   function setupView() {
@@ -550,12 +550,15 @@
       area('settings.fields', 'Terrains (un par ligne)', { lines: 1, rows: 3, h: 'Ex : Terrain 1, Terrain 2… Les matchs sont répartis sur les terrains disponibles.' }).replace('data-t="lines"', 'data-t="lines" data-h="fields"') +
       chk('settings.autoShift', '⏱ Retard : décaler automatiquement les matchs suivants du terrain') + num('settings.shiftTol', 'Retard minimum pour décaler (min)', { min: 1, max: 30, h: 'Si un match démarre plus tard que prévu, les suivants glissent d’autant (le match en retard n’est pas reporté).' }) +
       chk('settings.callUpOn', '📣 Prévenir les équipes du prochain match (écran, téléphones des spectateurs, alerte)') + num('settings.callUpMin', 'Prévenir combien de minutes avant la fin du match en cours ?', { min: 1, max: 30, h: 'Ex : 5 = « Préparez-vous » apparaît 5 minutes avant la fin, avec le terrain. Désactivez la case pour ne rien afficher.' }) +
-      num('settings.matchMin', 'Durée d’un match (min)', { min: 1 }) + num('settings.breakMin', 'Pause entre deux matchs (min)', { min: 0 }) +
+      num('settings.matchMin', ((isG && x.koEnabled) || isK) ? (isK ? 'Durée d’un match (min)' : 'Durée d’un match de poule (min)') : 'Durée d’un match (min)', { min: 1, h: 'Durée planifiée : le programme, le chrono et la prévision de fin s’en servent.' }) +
+      (((isG && x.koEnabled) || isK) ? num('settings.koMin', 'Phase finale : durée d’un match (min)', { min: 0, max: 240, h: '0 = même durée que ci-dessus. Ex : 5 min en poule, 10 min à partir des quarts.' }) + num('settings.finalMin', 'Finale : durée (min)', { min: 0, max: 240, h: '0 = comme la phase finale. Ex : 15 min.' }) +
+        '<details style="margin:.4em 0"><summary class="mut" style="cursor:pointer">Détail par tour (facultatif)</summary>' + num('settings.r16Min', 'Huitièmes de finale (min)', { min: 0, max: 240, h: '0 = comme la phase finale' }) + num('settings.qfMin', 'Quarts de finale (min)', { min: 0, max: 240, h: '0 = comme la phase finale' }) + num('settings.sfMin', 'Demi-finales (min)', { min: 0, max: 240, h: '0 = comme la phase finale' }) + num('settings.thirdMin', 'Match pour la 3e place / classement (min)', { min: 0, max: 240, h: '0 = comme la phase finale' }) + '</details>' : '') +
+      num('settings.breakMin', 'Pause entre deux matchs (min)', { min: 0 }) +
       fld('Pause de midi : début', `<input type="time" data-p="settings.lunchStart" data-t="str" value="${esc(x.lunchStart || '12:30')}">`) + num('settings.lunchMin', 'Pause de midi : durée (min, 0 = aucune)', { min: 0, max: 240 }) + progBox() +
       num('settings.restGap', 'Matchs de repos minimum par équipe', { min: 0, max: 5, h: 'Évite d’enchaîner une équipe quand c’est possible.' }) +
       ((isG || isK) ? num('settings.koPauseMin', 'Pause avant la phase finale (min)', { min: 0 }) : ''), L ? 'Les horaires déjà créés se modifient dans l’onglet Matchs.' : '');
     h += sec('live', '⏱️ Match en direct',
-      num('settings.periods', 'Nombre de périodes', { min: 1, max: 10, h: '2 = mi-temps, 4 = quart-temps…' }) + num('settings.periodMin', 'Durée d’une période (min)', { min: 1 }) +
+      num('settings.periods', 'Nombre de périodes', { min: 1, max: 10, h: '2 = mi-temps, 4 = quart-temps… Chaque période dure la durée du match divisée par ce nombre.' }) +
       chk('settings.clockDown', 'Chrono à rebours (temps restant)') + chk('settings.clockContinuous', 'Chrono continu entre les périodes (45′ → 90′)') +
       chk('settings.trackScorers', `Suivre les ${u}s (événements, buteurs)`) + chk('settings.askScorer', 'Demander le nom du joueur à chaque marque') + chk('settings.cards', 'Cartons jaunes / rouges') +
       num('settings.autoEndAt', `Fin automatique à X ${u}s (0 = désactivé)`, { min: 0, h: 'Ex : 13 en pétanque, 10 au baby-foot.' }));
@@ -848,7 +851,7 @@
   function progBox() {
     const x = S.settings, ms = S.matches.filter((m) => !m.bye), n = ms.length;
     if (!n) return '<div class="lockn">Le programme complet (nombre de matchs, heure de fin) sera calculé dès que le tournoi sera lancé.</div>';
-    const ts = ms.filter((m) => m.t != null).map((m) => m.t), end = ts.length ? Math.max(...ts) + x.matchMin : null, e = TP.estimateProgram(x, n);
+    const ts = ms.filter((m) => m.t != null).map((m) => m.t), end = ts.length ? Math.max(...ms.filter((m) => m.t != null).map((m) => m.t + TP.matchDur(S, m))) : null, e = TP.estimateProgram(x, n);
     return `<div class="card" style="margin:.6em 0"><b>📋 Programme</b><div>${n} matchs sur ${Math.max(1, (x.fields || []).length)} terrain(s) · premier match ${TP.fmtT(TP.parseT(x.startTime))} · fin prévue <b>${TP.fmtT(end != null ? end : e.end)}</b>${x.lunchMin > 0 ? ` · pause ${TP.fmtT(TP.parseT(x.lunchStart))}–${TP.fmtT(TP.parseT(x.lunchStart) + +x.lunchMin)}` : ''}</div>
       ${started() ? '<div class="row" style="margin-top:.5em"><button class="btn" data-a="replan">🔄 Recalculer tout le programme avec ces réglages</button></div>' : ''}</div>`;
   }
@@ -1041,6 +1044,7 @@
     const c = e.target.closest('[data-rc]'), r = e.target.closest('[data-rm]');
     if (c) { rbSel = rbSel === c.dataset.rc ? null : c.dataset.rc; rbRender(); } else if (r && rbSel) rbPut(rbSel, r.dataset.rm);
   });
+  A.fairSched = () => { let n = 0; mutate((s) => { n = TP.reschedule(s); }); UI.toast(n ? 'Planning rééquilibré : ' + n + ' match(s) replanifié(s)' : 'Aucun match à replanifier', n ? 'ok' : 'warn', 4000); };
   A.clearRefs = () => { if (!confirm('Effacer toutes les affectations d’arbitres des matchs à venir ?')) return; mutate((s) => { TP.clearReferees(s, true); }); };
   A.delKey = async (d) => { if (!confirm('Retirer cet accès ?')) return; await fetch(`/api/t/${ID}/keys/${d.k}`, { method: 'DELETE', headers: { 'X-Token': token } }); await loadKeys(); };
   A.showQR = (d) => { const m = modal(`<h3>${esc(d.t || 'QR code')}</h3><div class="qrbox" id="qrM" style="margin:1em auto"></div><p style="word-break:break-all;text-align:center"><small>${esc(d.v)}</small></p><div class="acts"><button class="btn" data-a="copy" data-v="${esc(d.v)}">Copier le lien</button><button class="btn pri" id="mq">Fermer</button></div>`); UI.qr(m.querySelector('#qrM'), d.v, 260); m.querySelector('#mq').onclick = closeModal; };
@@ -1188,7 +1192,11 @@
     const chip = (m) => `<div class="pchip ${m.status} ${bad.has(m.id) ? 'bad' : ''} ${planSel === m.id ? 'sel' : ''}" draggable="${m.status === 'scheduled'}" data-pm="${m.id}"><small>${esc(TP.matchLabel(S, m))}${absentTxt(m)}</small><b>${esc(TP.sideName(S, m, 'a'))}</b> – <b>${esc(TP.sideName(S, m, 'b'))}</b></div>`;
     const grid = rowsT.map((t) => `<div class="prow"><div class="ptime">${TP.fmtT(t)}</div>${Array.from({ length: F }, (_, f) => { const m = ms.find((x) => x.t === t && (x.field == null ? 0 : x.field) === f); return `<div class="pcell ${m ? '' : 'free'}" data-pt="${t}" data-pf="${f}">${m ? chip(m) : '<span class="mut">libre</span>'}</div>`; }).join('')}</div>`).join('');
     const loose = ms.filter((m) => m.t == null && m.status === 'scheduled' && m.a && m.b);
-    return `<h2 class="sec">🗓️ Planning visuel <small class="mut">glissez un match vers une case — ou touchez un match puis la case</small></h2>
+    const rs = TP.restStats(S), nm = (id) => { const t = TP.team(S, id); return t ? t.name : id; };
+    const restCard = rs ? `<div class="card" style="margin-bottom:1em"><h3>⚖️ Repos entre les matchs</h3><p class="mut">Chaque équipe doit attendre à peu près le même temps entre ses matchs. Repos mini ${rs.min} min · maxi ${rs.max} min · écart moyen entre équipes ${rs.spread} min.</p>
+      <details><summary>Voir par équipe</summary><div style="max-height:30vh;overflow:auto">${rs.teams.map((t) => `<div class="row" style="justify-content:space-between;padding:.2em 0;border-top:1px solid var(--line)"><span>${esc(nm(t.id))}</span><small class="mut">${t.n} matchs · repos ${t.min}–${t.max} min (moy. ${t.avg})</small></div>`).join('')}</div></details>
+      <div class="row" style="margin-top:.6em"><button class="btn sm" data-a="fairSched" ${S.matches.some((m) => m.status === 'scheduled' && !m.bye && m.stage !== 'ko') ? '' : 'disabled'}>⚖️ Rééquilibrer les matchs à venir</button><small class="mut">Les matchs déjà joués ou en cours ne bougent pas.</small></div></div>` : '';
+    return `${restCard}<h2 class="sec">🗓️ Planning visuel <small class="mut">glissez un match vers une case — ou touchez un match puis la case</small></h2>
     ${conf.length ? `<div class="chip bad" style="margin-bottom:.7em">⚠ ${conf.length} conflit(s) : même équipe ou même terrain à la même heure (en rouge)</div>` : '<div class="chip ok" style="margin-bottom:.7em">✔ Aucun conflit</div>'}
     <div class="card pgrid" style="--F:${F}"><div class="prow ph"><div class="ptime"></div>${Array.from({ length: F }, (_, f) => `<div class="pfh">${esc(TP.fieldName(S, f))}</div>`).join('')}</div>${grid}</div>
     ${loose.length ? `<div class="card" style="margin-top:1em"><h3>Sans horaire</h3><div class="ptray" data-ptray="1">${loose.map(chip).join('')}</div></div>` : ''}
