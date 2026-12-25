@@ -41,7 +41,7 @@
     if (document.activeElement && document.activeElement.dataset && document.activeElement.dataset.sp != null) return;
     if (!S) return;
     const m = current();
-    let h = `<div class="mhead"><h1>🎽 ${esc(S.meta.name)}</h1><div class="sub">${esc(me.label || 'Arbitre')}${me.field != null ? ' · ' + esc(TP.fieldName(S, me.field)) : ''}</div></div>`;
+    let h = `<div class="mhead"><h1>🎽 ${esc(S.meta.name)}</h1><div class="sub">${esc(me.label || 'Arbitre')}${me.field != null ? ' · ' + esc(TP.fieldName(S, me.field)) : ''}</div><div style="margin-top:.4rem"><button class="btn sm ghost" data-logout="tp_ref_${ID}" data-to="/">⎋ Se déconnecter</button></div></div>`;
     if (!m) { $app.innerHTML = h + '<div class="empty"><b>🕓</b>Aucun match à arbitrer pour le moment.</div>'; return; }
     const others = myMatches().filter((x) => x.id !== m.id && x.status !== 'done').sort(TP.sortByTime);
     const e = TP.effScore(m, S), now = net.now();
@@ -54,7 +54,7 @@
       if (SP) h += `<div class="card"><b>Score par sets</b>${sl.slice(0, 5).map((p, i) => `<div class="row nw" style="align-items:center;gap:.4rem;margin-top:.3rem"><span class="mut" style="width:3.5em">Set ${i + 1}</span><input type="number" inputmode="numeric" min="0" max="99" data-sp="${i}.0" value="${p[0]}" style="width:4.5em"><span>–</span><input type="number" inputmode="numeric" min="0" max="99" data-sp="${i}.1" value="${p[1]}" style="width:4.5em"></div>`).join('')}<button class="btn pri block" style="margin-top:.5rem" data-a="saveSets">✔ Enregistrer les sets</button></div>`;
       if (!SP) h += `<div class="row"><button class="btn ok" data-g="a">⚽ But ${esc(TP.sideName(S, m, 'a'))}</button><button class="btn ok" data-g="b">⚽ But ${esc(TP.sideName(S, m, 'b'))}</button></div>
       <div class="row"><button class="btn warn" data-c="a">🟨 Carton ${esc(TP.sideName(S, m, 'a'))}</button><button class="btn warn" data-c="b">🟨 Carton ${esc(TP.sideName(S, m, 'b'))}</button></div>
-      <div class="row3"><button class="btn" data-a="${m.clock.run ? 'pause' : 'resume'}">${m.clock.run ? '⏸ Pause' : '▶ Reprise'}</button><button class="btn" data-a="nextPeriod">⏭ Période</button><button class="btn" data-a="minute" data-d="1">+1 min</button></div>
+      <div class="row3"><button class="btn" data-a="${m.clock.run ? 'pause' : 'resume'}">${m.clock.run ? '⏸ Pause' : '▶ Reprise'}</button>${m.clock.period < TP.matchPeriods(S, m) ? `<button class="btn" data-a="nextPeriod">⏭ ${TP.matchPeriods(S, m) === 2 ? '2e mi-temps' : 'Période'}</button>` : m.stage === 'ko' ? '<button class="btn" data-a="nextPeriod">⏭ Prolongation</button>' : '<span></span>'}<button class="btn" data-a="minute" data-d="1">+1 min</button></div>
       <div class="row"><button class="btn ghost" data-m="a">− but A</button><button class="btn ghost" data-m="b">− but B</button></div>`;
       h += `<button class="btn bad block" data-a="end">⏹ Fin du match</button>`;
     }

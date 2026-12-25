@@ -169,3 +169,16 @@ Chaque personne a un **code court** : animateur (8 caractères, onglet Partage �
 ## v9.5 — Durée planifiée par phase
 
 La **durée d'un match** est celle du programme (Paramètres → Planning) et elle peut changer selon la phase : durée en poule, durée de la phase finale, finale, et en option huitièmes / quarts / demi-finales / 3e place (0 = même durée que la phase précédente). Exemple futsal : 5 min en poule, 10 min à partir des quarts, 15 min en finale. Le programme, le chronomètre (chaque période = durée ÷ nombre de périodes), les arbitres, le repos entre les matchs et la prévision de fin utilisent tous cette durée. Les réglages communs aux catégories (page événement) proposent aussi la durée de la phase finale et de la finale.
+
+## v9.6 — Une ou deux mi-temps, par phase
+- Dans **Paramètres › Planning** : choix « Une seule période / Deux mi-temps / Trois périodes / Quatre quart-temps » pour les poules, la phase finale, la finale et, en option, chaque tour (huitièmes, quarts, demies, 3e place). « Comme la phase précédente » = même choix qu'avant.
+- Une période dure la durée planifiée du match ÷ le nombre de périodes (ex. finale de 16 min en 2 mi-temps = 2 × 8 min).
+- Le bouton « 2e mi-temps » (animateur et arbitre) n'apparaît que s'il y a une 2e période ; « Prolongation » reste proposé en phase finale.
+- Libellé corrigé : « 1ère mi-temps ». Les réglages communs d'un événement (page événement) ont aussi ce choix.
+
+## v9.7 — Co-animateur : tout sauf supprimer le tournoi
+- Le co-animateur peut tout faire : réglages, équipes, matchs, planning, arbitres, clôturer / rouvrir, exporter, sauvegarder, créer ou retirer des accès, modérer le public. Après la clôture, il garde la main (les arbitres sont coupés).
+- Réservé à l'animateur principal : **supprimer le tournoi du serveur** (refusé côté serveur, bouton remplacé par une note) et son code de reconnexion personnel (non affiché au co-animateur).
+
+## v9.8 — Se déconnecter
+- Bouton **⎋ Se déconnecter** sur l'écran animateur / co-animateur (en haut à droite), arbitre, capitaine et organisateur d'événement. Il oublie les accès de l'appareil (et la copie locale du tournoi sur l'écran animateur) ; le tournoi et les autres appareils ne sont pas touchés. On revient avec son lien ou son code de reconnexion.

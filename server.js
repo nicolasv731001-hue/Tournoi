@@ -296,6 +296,9 @@ async function eventApi(req, res, u) {
         if (g.matchMin != null) S.settings.matchMin = num(g.matchMin, 1, 240, S.settings.matchMin);
         if (g.koMin != null) S.settings.koMin = num(g.koMin, 0, 240, S.settings.koMin || 0);
         if (g.finalMin != null) S.settings.finalMin = num(g.finalMin, 0, 240, S.settings.finalMin || 0);
+        if (g.periods != null) S.settings.periods = num(g.periods, 1, 10, S.settings.periods || 1);
+        if (g.koPer != null) S.settings.koPer = num(g.koPer, 0, 10, S.settings.koPer || 0);
+        if (g.finalPer != null) S.settings.finalPer = num(g.finalPer, 0, 10, S.settings.finalPer || 0);
         if (g.breakMin != null) S.settings.breakMin = num(g.breakMin, 0, 120, S.settings.breakMin);
         if (g.lunchMin != null) S.settings.lunchMin = num(g.lunchMin, 0, 240, S.settings.lunchMin);
         if (g.date != null) S.settings.date = clean(g.date, 10);
@@ -407,7 +410,6 @@ async function api(req, res, u) {
     }
     const who = authOf(t, token);
     if (!who || (who.role !== 'full' && who.role !== 'admin')) return json(res, { error: 'clé refusée' }, 403);
-    if (who.role !== 'full') state.meta.closed = t.state.meta.closed || 0;
     const wasClosed = !!t.state.meta.closed;
     const patch = TP.diff(t.state, state);
     if (!patch) return json(res, { rev: t.rev });
@@ -497,8 +499,8 @@ setInterval(() => {
 function authOf(t, key) {
   if (!key || !TOKEN_RE.test(key)) return null;
   if (safeEq(t.token, key)) return { role: 'full' };
-  if (t.state.meta && t.state.meta.closed) return null; // tournoi clôturé : seul le propriétaire garde la main
   const k = t.keys.find((x) => safeEq(x.key, key));
+  if (k && k.role !== 'admin' && t.state.meta && t.state.meta.closed) return null; // clôturé : les arbitres sont coupés, les co-animateurs gardent la main
   return k ? { role: k.role, field: k.field, label: k.label } : null;
 }
 const capKey = (t, teamId) => crypto.createHmac('sha256', t.token).update('cap:' + teamId).digest('hex').slice(0, 12);
@@ -645,7 +647,7 @@ async function subApi(req, res, u, t, name, arg) {
   }
 
   if (name === 'backup') {
-    if (!who || who.role !== 'full') return json(res, { error: 'clé refusée' }, 403);
+    if (!isAdmin) return json(res, { error: 'clé refusée' }, 403);
     if (method === 'POST' && BK.on) { fs.readdirSync(DATA_DIR).forEach((f) => bkMark(f)); for (const x of T.values()) save(x, true); await bkFlush(); }
     return json(res, { on: BK.on, repo: BK.on ? BK.repo : '', last: BK.last, err: BK.err, pending: BK.dirty.size + BK.del.size, sent: BK.sent, everyMin: BK.every, minGapSec: Math.round(BK.minGap / 1000) });
   }
@@ -654,13 +656,13 @@ async function subApi(req, res, u, t, name, arg) {
     return json(res, { log: t.log.slice(-250).reverse() });
   }
   if (name === 'export' && method === 'GET') {
-    if (!who || who.role !== 'full') return json(res, { error: 'clé refusée' }, 403);
+    if (!isAdmin) return json(res, { error: 'clé refusée' }, 403);
     return json(res, { format: 'tournoi-pro', v: 1, exported: now, state: t.state, keys: t.keys, inbox: t.inbox, reports: t.reports, social: t.social, log: t.log });
   }
 
   if (name === 'keys') {
-    if (!who || who.role !== 'full') return json(res, { error: 'clé refusée' }, 403);
-    if (method === 'GET') return json(res, { keys: t.keys, pin: t.pin, captains: Object.fromEntries(S.teams.map((x) => [x.id, capKey(t, x.id)])), captainCodes: Object.fromEntries(S.teams.map((x) => [x.id, capCode(t, x.id)])) });
+    if (!isAdmin) return json(res, { error: 'clé refusée' }, 403);
+    if (method === 'GET') return json(res, { keys: t.keys, pin: who.role === 'full' ? t.pin : undefined, captains: Object.fromEntries(S.teams.map((x) => [x.id, capKey(t, x.id)])), captainCodes: Object.fromEntries(S.teams.map((x) => [x.id, capCode(t, x.id)])) });
     if (method === 'POST') {
       const b = await readBody(req);
       if (t.keys.length >= 200) return json(res, { error: 'Trop de clés.' }, 400);
@@ -803,7 +805,7 @@ async function subApi(req, res, u, t, name, arg) {
   /* pronostics, votes, photos des spectateurs */
   if (name === 'social' && method === 'GET') return json(res, socialView(t));
   if (name === 'social' && method === 'DELETE') {
-    if (!who || who.role !== 'full') return json(res, { error: 'clé refusée' }, 403);
+    if (!isAdmin) return json(res, { error: 'clé refusée' }, 403);
     t.social = { preds: {}, votes: {}, photos: [], sponsors: t.social.sponsors || {} }; t.reports = {}; t.inbox = t.inbox.filter(() => false);
     save(t, true); pingSocial(t); notifyInbox(t);
     return json(res, { ok: true });

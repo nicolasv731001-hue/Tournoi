@@ -33,7 +33,7 @@
     const live = m.status === 'live';
     return `<div class="hero"><div class="meta">${esc(TP.matchLabel(S, m))}${esc(fld)}</div>
       <div class="row"><div class="t">${logoOr(m.a, col(m.a))}${esc(TP.sideName(S, m, 'a'))}</div><div class="score"><span>${e[0]}</span><i>–</i><span>${e[1]}</span></div><div class="t">${logoOr(m.b, col(m.b))}${esc(TP.sideName(S, m, 'b'))}</div></div>
-      <div><div class="time">${live ? `<span data-clk="${m.id}">${TP.clockText(S, m, now())}</span> <small style="font-size:.4em">${esc(TP.periodLabel(S, m.clock.period) || '')}${m.clock.run ? '' : ' ⏸'}</small>` : m.status === 'done' ? 'Terminé' : TP.fmtT(m.t)}</div><div class="ev">${evs}</div></div></div>`;
+      <div><div class="time">${live ? `<span data-clk="${m.id}">${TP.clockText(S, m, now())}</span> <small style="font-size:.4em">${esc(TP.periodLabel(S, m.clock.period, m) || '')}${m.clock.run ? '' : ' ⏸'}</small>` : m.status === 'done' ? 'Terminé' : TP.fmtT(m.t)}</div><div class="ev">${evs}</div></div></div>`;
   }
   function sceneStandings() {
     if (S.phase === 'setup') return null;

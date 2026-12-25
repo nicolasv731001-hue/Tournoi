@@ -17,7 +17,7 @@
     if (!S) return;
     const t = TP.team(S, TEAM);
     if (!t) return $app.innerHTML = '<div class="empty"><b>🚫</b>Équipe introuvable. Vérifiez votre lien.</div>';
-    let h = `<div class="mhead"><h1>${esc(S.meta.logo || '🏆')} ${esc(t.name)}</h1><div class="sub">${esc(S.meta.name)} · espace capitaine</div></div>`;
+    let h = `<div class="mhead"><h1>${esc(S.meta.logo || '🏆')} ${esc(t.name)}</h1><div class="sub">${esc(S.meta.name)} · espace capitaine</div><div style="margin-top:.4rem"><button class="btn sm ghost" data-logout="tp_cap_${ID}" data-to="/">⎋ Se déconnecter</button></div></div>`;
     if (rep.mode === 'off') h += '<div class="msg info">La saisie des scores par les capitaines est désactivée pour ce tournoi.</div>';
     const mine = S.matches.filter((m) => !m.bye && m.a && m.b && (m.a === TEAM || m.b === TEAM)).sort(TP.sortByTime);
     const todo = mine.filter((m) => m.status !== 'done'), done = mine.filter((m) => m.status === 'done');

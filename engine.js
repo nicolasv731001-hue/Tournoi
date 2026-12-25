@@ -75,7 +75,7 @@
       // Suisse
       swissRounds: 4, swissFirst: 'random', swissBye: 'win',
       // Planning
-      schedule: true, date: '', autoShift: true, shiftTol: 3, callUpOn: true, callUpMin: 5, startTime: '09:00', lunchStart: '12:30', lunchMin: 0, fields: ['Terrain 1'], matchMin: 15, koMin: 0, r16Min: 0, qfMin: 0, sfMin: 0, thirdMin: 0, finalMin: 0, breakMin: 5, restGap: 1, koPauseMin: 15,
+      schedule: true, date: '', autoShift: true, shiftTol: 3, callUpOn: true, callUpMin: 5, startTime: '09:00', lunchStart: '12:30', lunchMin: 0, fields: ['Terrain 1'], matchMin: 15, koMin: 0, r16Min: 0, qfMin: 0, sfMin: 0, thirdMin: 0, finalMin: 0, koPer: 0, r16Per: 0, qfPer: 0, sfPer: 0, thirdPer: 0, finalPer: 0, breakMin: 5, restGap: 1, koPauseMin: 15,
       // Match en direct
       periods: sp.periods, periodMin: sp.pmin, clockDown: false, clockContinuous: true, trackScorers: true, askScorer: false, cards: true, autoEndAt: sp.auto,
       // Inscriptions, capitaines, joueurs, public
@@ -692,19 +692,30 @@
 
   /* Durée planifiée d'un match (minutes) : poules = « Durée d'un match », phase finale = koMin, puis surcharges par tour.
      0 / vide = même durée que la phase précédente. Le chronomètre, le programme, les arbitres et la prévision de fin s'appuient tous dessus. */
-  TP.matchDur = (S, m) => {
-    const x = S.settings, base = +x.matchMin || 15, ko = +x.koMin || base;
-    if (!m || m.stage !== 'ko') return base;
-    const t = TP.tie(S, m.tie); if (!t) return ko;
-    if (t.kind === 'third' || t.kind === 'place') return +x.thirdMin || ko;
+  // Phase d'un match : 'group' | 'ko' (tableau, tour non précisé) | 'r16' | 'qf' | 'sf' | 'third' | 'final'
+  TP.phaseOf = (S, m) => {
+    if (!m || m.stage !== 'ko') return 'group';
+    const t = TP.tie(S, m.tie); if (!t) return 'ko';
+    if (t.kind === 'third' || t.kind === 'place') return 'third';
     const R = Math.max(0, ...(S.ties || []).filter((k) => k.kind === 'main' && (k.br || 'W') === 'W').map((k) => k.round)) + 1, left = Math.pow(2, Math.max(1, R - (t.round || 0)));
-    if (left <= 2 || /^Finale/.test(t.name || '')) return +x.finalMin || ko;
-    if (left === 4) return +x.sfMin || ko;
-    if (left === 8) return +x.qfMin || ko;
-    if (left === 16) return +x.r16Min || ko;
-    return ko;
+    if (left <= 2 || /^Finale/.test(t.name || '')) return 'final';
+    return left === 4 ? 'sf' : left === 8 ? 'qf' : left === 16 ? 'r16' : 'ko';
   };
-  TP.periodMinOf = (S, m) => TP.matchDur(S, m) / Math.max(1, S.settings.periods || 1);
+  const PH = { r16: ['r16Min', 'r16Per'], qf: ['qfMin', 'qfPer'], sf: ['sfMin', 'sfPer'], third: ['thirdMin', 'thirdPer'], final: ['finalMin', 'finalPer'] };
+  TP.matchDur = (S, m) => {
+    const x = S.settings, base = +x.matchMin || 15, ph = TP.phaseOf(S, m);
+    if (ph === 'group') return base;
+    const ko = +x.koMin || base;
+    return ph === 'ko' ? ko : (+x[PH[ph][0]] || ko);
+  };
+  // Nombre de périodes (1 = pas de mi-temps, 2 = deux mi-temps…) : 0 / vide = même choix que la phase précédente
+  TP.matchPeriods = (S, m) => {
+    const x = S.settings, base = Math.max(1, +x.periods || 1), ph = TP.phaseOf(S, m);
+    if (ph === 'group') return base;
+    const ko = +x.koPer || base;
+    return ph === 'ko' ? ko : (+x[PH[ph][1]] || ko);
+  };
+  TP.periodMinOf = (S, m) => TP.matchDur(S, m) / TP.matchPeriods(S, m);
   TP.matchEnd = (S, m) => (m.t == null ? null : m.t + TP.matchDur(S, m));
 
   /* ============ Planning ============ */
@@ -1115,11 +1126,11 @@
     const bound = (x.clockContinuous ? m.clock.period : 1) * TP.periodMinOf(S, m) * 60000, rem = bound - ms;
     return rem >= 0 ? TP.fmtClock(rem) : '+' + TP.fmtClock(-rem);
   };
-  TP.periodLabel = (S, p) => {
-    const n = S.settings.periods;
+  TP.periodLabel = (S, p, m) => {
+    const n = m ? TP.matchPeriods(S, m) : S.settings.periods;
     if (n <= 1) return '';
     if (p > n) return 'Prolongation';
-    if (n === 2) return p === 1 ? '1re mi-temps' : '2e mi-temps';
+    if (n === 2) return p === 1 ? '1ère mi-temps' : '2e mi-temps';
     if (n === 4) return p + 'e quart-temps';
     return 'Période ' + p;
   };
@@ -1148,7 +1159,7 @@
       m.clock.period++;
       m.clock.acc = S.settings.clockContinuous ? (m.clock.period - 1) * TP.periodMinOf(S, m) * 60000 : 0;
       m.clock.run = true; m.clock.at = now;
-      ev(S, { type: 'period', ts: now, matchId: id, title: TP.periodLabel(S, m.clock.period) || 'Reprise', sub: TP.sideName(S, m, 'a') + ' ' + (m.sa || 0) + ' - ' + (m.sb || 0) + ' ' + TP.sideName(S, m, 'b') });
+      ev(S, { type: 'period', ts: now, matchId: id, title: TP.periodLabel(S, m.clock.period, m) || 'Reprise', sub: TP.sideName(S, m, 'a') + ' ' + (m.sa || 0) + ' - ' + (m.sb || 0) + ' ' + TP.sideName(S, m, 'b') });
     },
     setMinute(S, id, min, now) { const m = TP.match(S, id); if (!m) return; m.clock.acc = Math.max(0, min) * 60000; m.clock.at = now; },
     end(S, id, now) {

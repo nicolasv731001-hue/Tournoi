@@ -424,4 +424,23 @@ ok('durée planifiée par phase (poule 5 · quarts 10 · finale 15)', () => {
   S.settings.matchMin = 20; S.settings.periods = 2; assert.strictEqual(TP.periodMinOf(S, g[0]), 10);
 });
 
+ok('1 ou 2 mi-temps selon la phase', () => {
+  const S = TP.newState({ name: 'Futsal', sport: 'futsal', format: 'groups' });
+  Object.assign(S.settings, { nbGroups: 4, qualPerGroup: 2, koEnabled: true, fields: ['A', 'B'], matchMin: 6, koMin: 10, finalMin: 16, periods: 1, koPer: 0, finalPer: 2 });
+  S.teams = []; for (let i = 0; i < 16; i++) TP.addTeam(S, 'E' + (i + 1)); TP.start(S);
+  const g = S.matches.find((m) => m.stage === 'group');
+  assert.strictEqual(TP.matchPeriods(S, g), 1); assert.strictEqual(TP.periodLabel(S, 1, g), ''); assert.strictEqual(TP.periodMinOf(S, g), 6);
+  S.matches.filter((m) => m.stage === 'group').forEach((m, i) => { m.status = 'done'; m.sa = (i % 3) + 1; m.sb = i % 2; m.score = { a: m.sa, b: m.sb }; });
+  assert.ok(TP.genKO(S).ok);
+  const ko = S.matches.filter((m) => m.stage === 'ko'), nm = (m) => TP.tie(S, m.tie).name;
+  const qf = ko.find((m) => /^Quart/.test(nm(m))), fin = ko.find((m) => /^Finale/.test(nm(m)));
+  assert.strictEqual(TP.matchPeriods(S, qf), 1);                // koPer = 0 → comme les poules
+  assert.strictEqual(TP.matchPeriods(S, fin), 2);               // finale en 2 mi-temps
+  assert.strictEqual(TP.periodMinOf(S, fin), 8);                // 16 min / 2
+  assert.strictEqual(TP.periodLabel(S, 1, fin), '1ère mi-temps'); assert.strictEqual(TP.periodLabel(S, 2, fin), '2e mi-temps');
+  TP.act.start(S, fin.id, 0); TP.act.nextPeriod(S, fin.id, 8 * 60000);
+  assert.ok(Math.abs(TP.clockMs(fin, 8 * 60000) - 8 * 60000) < 1);
+  S.settings.koPer = 2; assert.strictEqual(TP.matchPeriods(S, qf), 2); S.settings.finalPer = 0; assert.strictEqual(TP.matchPeriods(S, fin), 2);
+});
+
 console.log(`\n${n} tests OK`);

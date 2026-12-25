@@ -5,7 +5,7 @@
   const esc = TP.esc;
   const ID = location.pathname.split('/')[2];
   const CID = TP.uid('c');
-  let S = null, token = null, net = null;
+  let S = null, token = null, net = null, isOwner = true; // false = co-animateur : tout sauf supprimer le tournoi
   let tab = localStorage.getItem('tp_tab') || 'live';
   let conn = 'off', pres = { control: 0, display: 0, watch: 0 };
   let inboxN = 0, inboxItems = [], keysData = null, dirty = false, inflight = false, saveTimer = null, lanInfo = null, tickTimer = null;
@@ -118,7 +118,7 @@
     return t;
   }
   function buildHeader() {
-    $('#top').innerHTML = `<div class="r1"><input class="nm-input" id="hName" data-p="meta.name" data-t="str" maxlength="60" aria-label="Nom du tournoi"><span class="chip" id="hStage"></span><span id="hConn"></span><span class="chip" id="hPres" title="Spectateurs · écrans d’affichage connectés"></span><span class="sp"></span><button class="btn sm" id="hUndo" data-a="undo" title="Annuler la dernière modification">↶</button><button class="btn sm" id="hRedo" data-a="redo" title="Rétablir">↷</button><button class="btn sm pri" data-a="openDisplay">📺 Ouvrir l’écran</button></div><nav class="tabs" id="hTabs"></nav>`;
+    $('#top').innerHTML = `<div class="r1"><input class="nm-input" id="hName" data-p="meta.name" data-t="str" maxlength="60" aria-label="Nom du tournoi"><span class="chip" id="hStage"></span><span id="hConn"></span><span class="chip" id="hPres" title="Spectateurs · écrans d’affichage connectés"></span><span class="sp"></span><button class="btn sm" id="hUndo" data-a="undo" title="Annuler la dernière modification">↶</button><button class="btn sm" id="hRedo" data-a="redo" title="Rétablir">↷</button><button class="btn sm pri" data-a="openDisplay">📺 Ouvrir l’écran</button><button class="btn sm ghost" data-a="logout" title="Se déconnecter de cet appareil" aria-label="Se déconnecter">⎋</button></div><nav class="tabs" id="hTabs"></nav>`;
   }
   function updateHeader() {
     if (!S) return;
@@ -142,6 +142,8 @@
   const txt = (p, label, o) => { o = o || {}; return fld(label, `<input type="text" data-p="${p}" data-t="str" value="${esc(val(p) || '')}" ${o.ph ? `placeholder="${esc(o.ph)}"` : ''} maxlength="${o.max || 80}" ${dis(o)}>`, o.h); };
   const chk = (p, label, o) => { o = o || {}; return `<div class="fld"><label class="sw"><span>${label}</span><input type="checkbox" data-p="${p}" data-t="bool" ${val(p) ? 'checked' : ''} ${dis(o)}></label>${o.h ? `<div class="hint">${o.h}</div>` : ''}</div>`; };
   const sel = (p, label, opts, o) => { o = o || {}; return fld(label, `<select data-p="${p}" data-t="${o.t || 'str'}" ${o.hook ? `data-h="${o.hook}"` : ''} ${dis(o)}>${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(val(p)) === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`, o.h); };
+  const PERO = (z) => (z ? [[0, 'Comme la phase précédente']] : []).concat([[1, 'Une seule période (pas de mi-temps)'], [2, 'Deux mi-temps'], [3, 'Trois périodes'], [4, 'Quatre quart-temps']]);
+  const per = (p, label, z) => sel(p, label, PERO(z), { t: 'int' });
   const area = (p, label, o) => { o = o || {}; return fld(label, `<textarea data-p="${p}" data-t="${o.lines ? 'lines' : 'str'}" rows="${o.rows || 3}" ${o.ph ? `placeholder="${esc(o.ph)}"` : ''}>${esc(o.lines ? (val(p) || []).join('\n') : val(p) || '')}</textarea>`, o.h); };
   const color = (p, label) => fld(label, `<input type="color" data-p="${p}" data-t="str" value="${esc(TP.safeColor(val(p)))}">`);
 
@@ -221,7 +223,7 @@
         <div class="col">
           <div>${S.teams.length >= 2 ? '✅' : '⬜'} <b>${S.teams.length}</b> équipe(s) inscrite(s) <a href="#" data-a="tab" data-v="teams">Gérer</a></div>
           <div>✅ Format : ${esc(fmtLabel)} <a href="#" data-a="tab" data-v="settings">Paramètres</a></div>
-          ${est ? `<div>✅ ${est.n} match(s) à jouer${est.koM ? ` + environ ${est.koM} en phase finale` : ''}${est.end != null ? ` · fin de la 1re phase vers <b>${TP.fmtT(est.end)}</b>` : ''}</div>` : ''}
+          ${est ? `<div>✅ ${est.n} match(s) à jouer${est.koM ? ` + environ ${est.koM} en phase finale` : ''}${est.end != null ? ` · fin de la 1ère phase vers <b>${TP.fmtT(est.end)}</b>` : ''}</div>` : ''}
           ${errs.map((e) => `<div class="chip bad" style="align-self:flex-start">⚠ ${esc(e)}</div>`).join('')}
         </div>
         ${!S.teams.length ? '<div class="row" style="margin-top:.8em"><button class="btn" data-a="demo">Ajouter 8 équipes de démo</button></div>' : ''}
@@ -266,9 +268,9 @@
     const field = x.fields.length > 1 && m.field != null ? ' · ' + TP.fieldName(S, m.field) : '';
     return `<div class="lc"><div class="lc-h"><span class="chip live"><span class="pulse"></span> EN DIRECT</span><span>${esc(TP.matchLabel(S, m))}${esc(field)}</span></div>
       <div class="lc-grid">${side('a')}<div class="lc-sc"><span>${e[0]}</span><i>–</i><span>${e[1]}</span></div>${side('b')}</div>
-      <div class="lc-clk"><span class="t" data-clk="${m.id}">${TP.clockText(S, m, now0)}</span>${TP.periodLabel(S, m.clock.period) ? `<span class="chip">${esc(TP.periodLabel(S, m.clock.period))}</span>` : ''}
+      <div class="lc-clk"><span class="t" data-clk="${m.id}">${TP.clockText(S, m, now0)}</span>${TP.periodLabel(S, m.clock.period, m) ? `<span class="chip">${esc(TP.periodLabel(S, m.clock.period, m))}</span>` : ''}
         ${m.clock.run ? `<button class="btn" data-a="pause" data-id="${m.id}">⏸ Pause</button>` : `<button class="btn ok" data-a="resume" data-id="${m.id}">▶ Reprendre</button>`}
-        <button class="btn" data-a="nextP" data-id="${m.id}">⏭ Période suivante</button>
+        ${m.clock.period < TP.matchPeriods(S, m) ? `<button class="btn" data-a="nextP" data-id="${m.id}">⏭ ${TP.matchPeriods(S, m) === 2 ? '2e mi-temps' : 'Période suivante'}</button>` : m.stage === 'ko' ? `<button class="btn" data-a="nextP" data-id="${m.id}">⏭ Prolongation</button>` : ''}
         <button class="btn sm" data-a="minute" data-id="${m.id}" data-d="-1">−1′</button><button class="btn sm" data-a="minute" data-id="${m.id}" data-d="1">+1′</button><button class="btn sm" data-a="setMinute" data-id="${m.id}">⏱</button>
         <button class="btn bad" data-a="endM" data-id="${m.id}">⏹ Terminer</button><button class="btn sm" data-a="pinMatch" data-id="${m.id}" title="Afficher ce match en plein écran">📺</button></div>
       ${evs ? `<div class="lc-ev">${evs}</div>` : ''}</div>`;
@@ -551,14 +553,15 @@
       chk('settings.autoShift', '⏱ Retard : décaler automatiquement les matchs suivants du terrain') + num('settings.shiftTol', 'Retard minimum pour décaler (min)', { min: 1, max: 30, h: 'Si un match démarre plus tard que prévu, les suivants glissent d’autant (le match en retard n’est pas reporté).' }) +
       chk('settings.callUpOn', '📣 Prévenir les équipes du prochain match (écran, téléphones des spectateurs, alerte)') + num('settings.callUpMin', 'Prévenir combien de minutes avant la fin du match en cours ?', { min: 1, max: 30, h: 'Ex : 5 = « Préparez-vous » apparaît 5 minutes avant la fin, avec le terrain. Désactivez la case pour ne rien afficher.' }) +
       num('settings.matchMin', ((isG && x.koEnabled) || isK) ? (isK ? 'Durée d’un match (min)' : 'Durée d’un match de poule (min)') : 'Durée d’un match (min)', { min: 1, h: 'Durée planifiée : le programme, le chrono et la prévision de fin s’en servent.' }) +
-      (((isG && x.koEnabled) || isK) ? num('settings.koMin', 'Phase finale : durée d’un match (min)', { min: 0, max: 240, h: '0 = même durée que ci-dessus. Ex : 5 min en poule, 10 min à partir des quarts.' }) + num('settings.finalMin', 'Finale : durée (min)', { min: 0, max: 240, h: '0 = comme la phase finale. Ex : 15 min.' }) +
-        '<details style="margin:.4em 0"><summary class="mut" style="cursor:pointer">Détail par tour (facultatif)</summary>' + num('settings.r16Min', 'Huitièmes de finale (min)', { min: 0, max: 240, h: '0 = comme la phase finale' }) + num('settings.qfMin', 'Quarts de finale (min)', { min: 0, max: 240, h: '0 = comme la phase finale' }) + num('settings.sfMin', 'Demi-finales (min)', { min: 0, max: 240, h: '0 = comme la phase finale' }) + num('settings.thirdMin', 'Match pour la 3e place / classement (min)', { min: 0, max: 240, h: '0 = comme la phase finale' }) + '</details>' : '') +
+      per('settings.periods', ((isG && x.koEnabled) || isK) ? 'Poules : une ou deux mi-temps ?' : 'Une ou deux mi-temps ?', false) +
+      (((isG && x.koEnabled) || isK) ? num('settings.koMin', 'Phase finale : durée d’un match (min)', { min: 0, max: 240, h: '0 = même durée que ci-dessus. Ex : 5 min en poule, 10 min à partir des quarts.' }) + per('settings.koPer', 'Phase finale : une ou deux mi-temps ?', true) + num('settings.finalMin', 'Finale : durée (min)', { min: 0, max: 240, h: '0 = comme la phase finale. Ex : 15 min.' }) + per('settings.finalPer', 'Finale : une ou deux mi-temps ?', true) +
+        '<details style="margin:.4em 0"><summary class="mut" style="cursor:pointer">Détail par tour (facultatif)</summary>' + num('settings.r16Min', 'Huitièmes de finale (min)', { min: 0, max: 240, h: '0 = comme la phase finale' }) + per('settings.r16Per', 'Huitièmes de finale : mi-temps', true) + num('settings.qfMin', 'Quarts de finale (min)', { min: 0, max: 240, h: '0 = comme la phase finale' }) + per('settings.qfPer', 'Quarts de finale : mi-temps', true) + num('settings.sfMin', 'Demi-finales (min)', { min: 0, max: 240, h: '0 = comme la phase finale' }) + per('settings.sfPer', 'Demi-finales : mi-temps', true) + num('settings.thirdMin', 'Match pour la 3e place / classement (min)', { min: 0, max: 240, h: '0 = comme la phase finale' }) + per('settings.thirdPer', 'Match pour la 3e place / classement : mi-temps', true) + '</details>' : '') +
       num('settings.breakMin', 'Pause entre deux matchs (min)', { min: 0 }) +
       fld('Pause de midi : début', `<input type="time" data-p="settings.lunchStart" data-t="str" value="${esc(x.lunchStart || '12:30')}">`) + num('settings.lunchMin', 'Pause de midi : durée (min, 0 = aucune)', { min: 0, max: 240 }) + progBox() +
       num('settings.restGap', 'Matchs de repos minimum par équipe', { min: 0, max: 5, h: 'Évite d’enchaîner une équipe quand c’est possible.' }) +
       ((isG || isK) ? num('settings.koPauseMin', 'Pause avant la phase finale (min)', { min: 0 }) : ''), L ? 'Les horaires déjà créés se modifient dans l’onglet Matchs.' : '');
     h += sec('live', '⏱️ Match en direct',
-      num('settings.periods', 'Nombre de périodes', { min: 1, max: 10, h: '2 = mi-temps, 4 = quart-temps… Chaque période dure la durée du match divisée par ce nombre.' }) +
+      '<div class="hint" style="margin:.3em 0">Mi-temps et durées : voir « Planning » ci-dessus (une période dure la durée du match ÷ le nombre de périodes).</div>' +
       chk('settings.clockDown', 'Chrono à rebours (temps restant)') + chk('settings.clockContinuous', 'Chrono continu entre les périodes (45′ → 90′)') +
       chk('settings.trackScorers', `Suivre les ${u}s (événements, buteurs)`) + chk('settings.askScorer', 'Demander le nom du joueur à chaque marque') + chk('settings.cards', 'Cartons jaunes / rouges') +
       num('settings.autoEndAt', `Fin automatique à X ${u}s (0 = désactivé)`, { min: 0, h: 'Ex : 13 en pétanque, 10 au baby-foot.' }));
@@ -1057,7 +1060,7 @@
     const teamLoad = {}; S.matches.forEach((m) => { if (m.refTeam) teamLoad[m.refTeam] = (teamLoad[m.refTeam] || 0) + 1; });
     const tl = S.teams.map((t) => teamLoad[t.id] || 0), teamLoadLine = Object.keys(teamLoad).length ? `<small class="mut">👥 Rotation des équipes : chacune arbitre de ${Math.min(...tl)} à ${Math.max(...tl)} match(s), jamais le sien ni pendant qu’elle joue.</small>` : '';
     const assigned = S.matches.filter((m) => m.ref || m.refTeam).length, todoN = S.matches.filter((m) => !m.bye && m.t != null && m.status === 'scheduled').length;
-    const pinCard = `<div class="card"><h3>🔑 Reconnexion rapide</h3><p class="mut">Quelqu'un est déconnecté (nouveau téléphone, lien perdu) ? Il ouvre la page d’accueil ou le bouton « Me reconnecter » de la page du tournoi et saisit son code. Chaque arbitre, co-animateur et capitaine a le sien (ci-dessous, et sur les fiches imprimées).</p>
+    const pinCard = !isOwner ? '' : `<div class="card"><h3>🔑 Reconnexion rapide</h3><p class="mut">Quelqu'un est déconnecté (nouveau téléphone, lien perdu) ? Il ouvre la page d’accueil ou le bouton « Me reconnecter » de la page du tournoi et saisit son code. Chaque arbitre, co-animateur et capitaine a le sien (ci-dessous, et sur les fiches imprimées).</p>
         <div class="row" style="justify-content:space-between;align-items:center"><span>🎛️ <b>Votre code animateur</b><br><small class="mut">À garder pour vous : il donne le contrôle complet.</small></span><span style="font-size:1.5rem;font-weight:800;letter-spacing:.18em;font-family:var(--fh)">${keysData && keysData.pin ? esc(keysData.pin.slice(0, 4) + '-' + keysData.pin.slice(4)) : '…'}</span></div></div>`;
     const refCard = `<div class="card"><h3>📋 Affectation des arbitres</h3><p class="mut">Importez la liste de vos arbitres (un accès personnel est créé pour chacun), puis laissez l’application répartir les matchs équitablement, sans chevauchement. Ou faites arbitrer les équipes entre elles.</p>
         ${(S.refs || []).map((r) => `<div class="row" style="justify-content:space-between;padding:.25em 0;border-top:1px solid var(--line)"><span>🎽 <b>${esc(r.name)}</b>${r.field != null ? ' · ' + esc(TP.fieldName(S, r.field)) : ''}${r.avail && r.avail.length ? ' · 🕒 ' + esc(TP.fmtAvail(r.avail)) : ''}</span><span class="row"><small class="mut">${refLoad[r.id] || 0} match(s)</small><button class="btn sm ghost" data-a="editRef" data-id="${r.id}" aria-label="Disponibilités">🕒</button><button class="btn sm ghost" data-a="delRef" data-id="${r.id}" aria-label="Retirer">✕</button></span></div>`).join('') || '<small class="mut">Aucun arbitre dans la liste.</small>'}
@@ -1114,7 +1117,7 @@
       <div class="card"><h3>Réinitialiser</h3><div class="col">
         <button class="btn warn" data-a="resetKeep" ${started() ? '' : 'disabled'}>↺ Repartir de zéro en gardant les équipes</button>
         <button class="btn bad" data-a="resetAll">🗑 Tout effacer (équipes comprises)</button></div></div>
-      <div class="card"><h3>Zone sensible</h3><div class="col"><button class="btn bad" data-a="delServer">Supprimer ce tournoi du serveur</button><small class="mut">Les écrans et spectateurs seront déconnectés. Faites d’abord une sauvegarde.</small></div></div>
+      ${isOwner ? '<div class="card"><h3>Zone sensible</h3><div class="col"><button class="btn bad" data-a="delServer">Supprimer ce tournoi du serveur</button><small class="mut">Les écrans et spectateurs seront déconnectés. Faites d’abord une sauvegarde.</small></div>' : '<div class="card"><h3>Zone sensible</h3><small class="mut">Seul l’animateur principal peut supprimer le tournoi du serveur.</small>'}</div>
     </div>`;
   }
   A.bkNow = async () => { UI.toast('Envoi en cours…', 'ok', 1500); try { const r = await fetch(`/api/t/${ID}/backup`, { method: 'POST', headers: { 'X-Token': token } }); bkData = await r.json(); UI.toast(bkData.err ? bkData.err : 'Sauvegarde envoyée', bkData.err ? 'bad' : 'ok', 5000); } catch (e) { UI.toast('Envoi impossible', 'bad'); } render(true); };
@@ -1154,7 +1157,9 @@
   A.newEdition = () => { if (!confirm('Archiver cette édition au palmarès puis repartir de zéro (équipes et réglages conservés) ?')) return; mutate((s) => { TP.archiveEdition(s); TP.resetTournament(s, true); s.meta.edition = (s.meta.edition || 1) + 1; s.settings.date = ''; s.wall = []; }); fetch('/api/t/' + ID + '/social', { method: 'DELETE', headers: { 'X-Token': token } }).catch(() => {}); };
   A.resetKeep = () => { if (confirm('Effacer tous les matchs, scores et la phase finale, en gardant les équipes et les réglages ?')) mutate((s) => TP.resetTournament(s, true)); };
   A.resetAll = () => { if (confirm('Tout effacer, équipes comprises ?')) mutate((s) => TP.resetTournament(s, false)); };
+  A.logout = () => UI.logout(['tp_token_' + ID, 'tp_state_' + ID, 'tp_snap_' + ID], '/');
   A.delServer = async () => {
+    if (!isOwner) return UI.toast('Réservé à l’animateur principal', 'bad');
     if (!confirm('Supprimer définitivement ce tournoi du serveur ?')) return;
     await fetch('/api/t/' + ID, { method: 'DELETE', headers: { 'X-Token': token } });
     try { localStorage.setItem('tp_list', JSON.stringify(JSON.parse(localStorage.getItem('tp_list') || '[]').filter((t) => t.id !== ID))); } catch (e) { /* */ }
@@ -1264,6 +1269,7 @@
     token = h.get('k') || localStorage.getItem('tp_token_' + ID);
     if (h.get('k')) { localStorage.setItem('tp_token_' + ID, h.get('k')); history.replaceState(null, '', location.pathname); }
     if (!token) { document.body.innerHTML = '<div id="lgroot"></div>'; return UI.login(document.getElementById('lgroot'), ID, { msg: 'Ce lien est incomplet. Saisissez votre code de reconnexion (animateur ou co-animateur).' }); }
+    try { const me = await (await fetch('/api/t/' + ID + '/me', { headers: { 'X-Token': token }, cache: 'no-store' })).json(); if (me && me.role) isOwner = me.role === 'full'; } catch (e) { /* */ }
     let r;
     try { r = await fetch('/api/t/' + ID, { cache: 'no-store' }); } catch (e) { r = { status: 0 }; }
     if (r.status === 0) {

@@ -34,7 +34,7 @@
     }
     let extra = '';
     if (m.status === 'live') {
-      const pl = TP.periodLabel(S, m.clock.period);
+      const pl = TP.periodLabel(S, m.clock.period, m);
       extra = `<div class="clk"><span class="pulse"></span><span data-clk="${m.id}">${TP.clockText(S, m, now)}</span>${pl ? `<small>${esc(pl)}</small>` : ''}${m.clock.run ? '' : '<small>⏸</small>'}</div>`;
     } else if (m.status === 'done') {
       const bits = [];
@@ -223,6 +223,15 @@
     root.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); }));
     setTimeout(() => { const f = root.querySelector(ask ? '#lg_id' : '#lg_code'); if (f) f.focus(); }, 50);
   };
+  // Déconnexion : oublie les accès de CET appareil (le tournoi et les autres appareils ne sont pas touchés).
+  UI.logout = (keys, to) => {
+    if (!confirm('Se déconnecter de cet appareil ? Vous pourrez revenir avec votre lien ou votre code de reconnexion.')) return;
+    try { (keys || []).forEach((k) => localStorage.removeItem(k)); } catch (e) { /* */ }
+    try { sessionStorage.clear(); } catch (e) { /* */ }
+    location.href = to || '/';
+  };
+  UI.logoutBtn = (act) => '<button class="btn sm ghost" data-a="' + (act || 'logout') + '" title="Se déconnecter de cet appareil">⎋ Se déconnecter</button>';
+  document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-logout]'); if (b) { e.preventDefault(); UI.logout(b.dataset.logout.split(','), b.dataset.to || '/'); } });
   UI.loginOverlay = (id) => {
     const o = document.createElement('div'); o.className = 'lgov'; o.innerHTML = '<div class="lgwrap"><button class="btn sm ghost lgx" aria-label="Fermer">✕</button><div id="lgroot"></div></div>';
     document.body.appendChild(o); o.querySelector('.lgx').onclick = () => o.remove(); o.addEventListener('click', (e) => { if (e.target === o) o.remove(); });
