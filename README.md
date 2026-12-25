@@ -182,3 +182,13 @@ La **durée d'un match** est celle du programme (Paramètres → Planning) et el
 
 ## v9.8 — Se déconnecter
 - Bouton **⎋ Se déconnecter** sur l'écran animateur / co-animateur (en haut à droite), arbitre, capitaine et organisateur d'événement. Il oublie les accès de l'appareil (et la copie locale du tournoi sur l'écran animateur) ; le tournoi et les autres appareils ne sont pas touchés. On revient avec son lien ou son code de reconnexion.
+
+## v9.9 — Écran d'accueil avec identifiant + mot de passe organisateur
+- La page d'accueil affiche d'abord **« Espace organisateur »** : identifiant + mot de passe. Une fois connecté, on arrive sur la **création de tournoi / d'événement** (et la liste « Mes tournois »).
+- **Qui a besoin du compte ?** Seulement celui qui *crée*. Spectateurs (QR), écrans d'affichage, arbitres, capitaines, co-animateurs : aucun compte, comme avant. La page d'accueil garde une carte « J'ai un code » pour eux.
+- **Deux façons de définir le compte :**
+  1. *Recommandé sur Render* : variables d'environnement `ORGA_LOGIN` et `ORGA_MDP` (le disque gratuit de Render est effacé à chaque redémarrage ; avec les variables, le compte survit toujours).
+  2. Sans variables : à la première visite, l'écran propose de **créer le compte** (mot de passe haché avec scrypt, fichier `organisateur.json` dans `DATA_DIR`). Sur un disque éphémère, le compte disparaît au redémarrage et la première personne qui arrive peut en recréer un : utilisez donc l'option 1 en ligne.
+- Session de 30 jours par cookie (HttpOnly, SameSite Lax, Secure derrière HTTPS), bouton « Se déconnecter » et « Mot de passe » (changement, option 2). 10 essais / 15 min / IP.
+- Créer un tournoi (`/api/create`, `/api/event`, `/api/import`) est refusé sans session organisateur. Exception : dupliquer ou restaurer une sauvegarde depuis l'écran d'un tournoi existant (jeton animateur / co-animateur).
+- Les tournois déjà créés ne changent pas : leurs liens et codes fonctionnent comme avant.

@@ -266,6 +266,7 @@ function eventView(ev, admin) {
 async function eventApi(req, res, u) {
   const p = u.pathname, method = req.method;
   if (p === '/api/event' && method === 'POST') {
+    if (!canCreate(req)) return json(res, { error: 'Connexion organisateur requise.', login: true }, 401);
     if (limited(req, 'event', 6, 3600e3)) return json(res, { error: 'Trop de créations, réessayez plus tard.' }, 429);
     if (EV.size >= 500 || T.size >= 2000) return json(res, { error: 'Serveur plein.' }, 503);
     const b = await readBody(req), name = clean(b.name, 60) || 'Mon événement';
@@ -339,7 +340,39 @@ async function api(req, res, u) {
   }
   if (p === '/api/info') return json(res, { lan: lanUrls(), port: PORT });
 
+
+  if (p === '/api/orga' && method === 'GET') return json(res, { mode: ORGA_ENV || ORGA ? 'login' : 'setup', ok: orgaSession(req), user: orgaSession(req) ? orgaUser() : '', env: !!ORGA_ENV });
+  if (p === '/api/orga/setup' && method === 'POST') {
+    if (ORGA_ENV || ORGA) return json(res, { error: 'Un compte organisateur existe déjà.' }, 403);
+    if (limited(req, 'orga', 10, 900e3)) return json(res, { error: 'Trop d’essais, réessayez dans quelques minutes.' }, 429);
+    const b = await readBody(req), user = clean(b.user, 40), pass = String(b.pass || '');
+    if (user.length < 3) return json(res, { error: 'Identifiant : 3 caractères minimum.' }, 400);
+    if (pass.length < 8 || pass.length > 200) return json(res, { error: 'Mot de passe : 8 caractères minimum.' }, 400);
+    const salt = crypto.randomBytes(16);
+    ORGA = { user, salt: salt.toString('hex'), hash: crypto.scryptSync(pass, salt, 32).toString('hex'), secret: crypto.randomBytes(32).toString('hex'), ts: Date.now() };
+    try { fs.writeFileSync(ORGA_FILE, JSON.stringify(ORGA), { mode: 0o600 }); } catch (e) { /* disque en lecture seule : le compte vivra jusqu'au redémarrage */ }
+    orgaSetCookie(req, res, true); return json(res, { ok: true, user });
+  }
+  if (p === '/api/orga/login' && method === 'POST') {
+    if (limited(req, 'orga', 10, 900e3)) return json(res, { error: 'Trop d’essais, réessayez dans quelques minutes.' }, 429);
+    const b = await readBody(req);
+    if (!orgaKey() || !orgaCheck(b.user, b.pass)) { await new Promise((r) => setTimeout(r, 600)); return json(res, { error: 'Identifiant ou mot de passe incorrect.' }, 401); }
+    orgaSetCookie(req, res, true); return json(res, { ok: true, user: orgaUser() });
+  }
+  if (p === '/api/orga/logout' && method === 'POST') { orgaSetCookie(req, res, false); return json(res, { ok: true }); }
+  if (p === '/api/orga/password' && method === 'POST') {
+    if (!orgaSession(req)) return json(res, { error: 'Connectez-vous d’abord.' }, 401);
+    if (ORGA_ENV) return json(res, { error: 'Le mot de passe est défini par la variable ORGA_MDP du serveur : modifiez-la là-bas.' }, 400);
+    const b = await readBody(req), pass = String(b.pass || '');
+    if (!orgaCheck(orgaUser(), b.old)) return json(res, { error: 'Ancien mot de passe incorrect.' }, 403);
+    if (pass.length < 8 || pass.length > 200) return json(res, { error: 'Nouveau mot de passe : 8 caractères minimum.' }, 400);
+    const salt = crypto.randomBytes(16); ORGA.salt = salt.toString('hex'); ORGA.hash = crypto.scryptSync(pass, salt, 32).toString('hex'); ORGA.secret = crypto.randomBytes(32).toString('hex');
+    try { fs.writeFileSync(ORGA_FILE, JSON.stringify(ORGA), { mode: 0o600 }); } catch (e) { /* */ }
+    orgaSetCookie(req, res, true); return json(res, { ok: true });
+  }
+
   if (p === '/api/create' && method === 'POST') {
+    if (!canCreate(req)) return json(res, { error: 'Connexion organisateur requise.', login: true }, 401);
     if (limited(req, 'create', 12, 3600e3)) return json(res, { error: 'Trop de créations, réessayez plus tard.' }, 429);
     if (T.size >= 2000) return json(res, { error: 'Serveur plein.' }, 503);
     const body = await readBody(req);
@@ -353,6 +386,7 @@ async function api(req, res, u) {
   }
 
   if (p === '/api/import' && method === 'POST') { // restauration d'une sauvegarde complète (nouveau tournoi, mêmes clés d'accès)
+    if (!canCreate(req)) return json(res, { error: 'Connexion organisateur requise.', login: true }, 401);
     if (limited(req, 'create', 12, 3600e3)) return json(res, { error: 'Trop de créations, réessayez plus tard.' }, 429);
     if (T.size >= 2000) return json(res, { error: 'Serveur plein.' }, 503);
     const b = await readBody(req), st = b.format === 'tournoi-pro' ? b.state : b;
@@ -537,6 +571,45 @@ function commit(t, fn, by, label) {
 }
 function notifyInbox(t) { broadcast(t, 'inbox', { n: inboxItems(t).length }, 'control'); }
 function pingSocial(t) { broadcast(t, 'social', { ts: Date.now() }); }
+
+
+// ── Compte organisateur (identifiant + mot de passe) : seul lui peut CRÉER des tournois ─────────────────────────
+// Option 1 (recommandée sur Render) : variables ORGA_LOGIN et ORGA_MDP. Option 2 : création du compte à la première visite
+// (fichier organisateur.json dans DATA_DIR, mot de passe haché). Les spectateurs, arbitres et capitaines n'en ont pas besoin.
+const ORGA_ENV = process.env.ORGA_LOGIN && process.env.ORGA_MDP ? { user: String(process.env.ORGA_LOGIN).trim(), pass: String(process.env.ORGA_MDP) } : null;
+const ORGA_FILE = path.join(DATA_DIR, 'organisateur.json');
+let ORGA = null; try { ORGA = JSON.parse(fs.readFileSync(ORGA_FILE, 'utf8')); } catch (e) { /* pas encore de compte */ }
+const shaB = (x) => crypto.createHash('sha256').update(String(x)).digest();
+const orgaKey = () => (ORGA_ENV ? shaB('tp-orga|' + ORGA_ENV.user + '|' + ORGA_ENV.pass) : ORGA ? Buffer.from(ORGA.secret, 'hex') : null);
+const orgaUser = () => (ORGA_ENV ? ORGA_ENV.user : ORGA ? ORGA.user : '');
+function orgaCheck(user, pass) {
+  const u = String(user || '').trim().toLowerCase(), pw = String(pass || '');
+  if (ORGA_ENV) return crypto.timingSafeEqual(shaB(u), shaB(ORGA_ENV.user.toLowerCase())) & crypto.timingSafeEqual(shaB(pw), shaB(ORGA_ENV.pass)) ? true : false;
+  if (!ORGA) return false;
+  const h = crypto.scryptSync(pw, Buffer.from(ORGA.salt, 'hex'), 32);
+  return !!(crypto.timingSafeEqual(h, Buffer.from(ORGA.hash, 'hex')) & crypto.timingSafeEqual(shaB(u), shaB(ORGA.user.toLowerCase())));
+}
+const orgaSign = (b) => crypto.createHmac('sha256', orgaKey()).update(b).digest('base64url');
+function orgaCookie(req) { const m = /(?:^|;\s*)tp_orga=([A-Za-z0-9_\-.]+)/.exec(req.headers.cookie || ''); return m ? m[1] : ''; }
+function orgaSession(req) {
+  const k = orgaKey(); if (!k) return false;
+  const c = orgaCookie(req), i = c.lastIndexOf('.'); if (i < 1) return false;
+  const body = c.slice(0, i); if (!safeEq(orgaSign(body), c.slice(i + 1))) return false;
+  try { const o = JSON.parse(Buffer.from(body, 'base64url').toString()); return o.exp > Date.now() && o.u === orgaUser(); } catch (e) { return false; }
+}
+function orgaSetCookie(req, res, on) {
+  const secure = /^https/i.test(req.headers['x-forwarded-proto'] || '') ? '; Secure' : '';
+  let v = '', age = 0;
+  if (on) { const body = Buffer.from(JSON.stringify({ u: orgaUser(), exp: Date.now() + 30 * 864e5 })).toString('base64url'); v = body + '.' + orgaSign(body); age = 30 * 86400; }
+  res.setHeader('Set-Cookie', `tp_orga=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure}`);
+}
+// Peut créer : session organisateur, OU propriétaire / co-animateur d'un tournoi existant (dupliquer, restaurer une sauvegarde)
+function canCreate(req) {
+  if (orgaSession(req)) return true;
+  const k = req.headers['x-token'] || ''; if (!k || !TOKEN_RE.test(k)) return false;
+  for (const t of T.values()) { const w = authOf(t, k); if (w && (w.role === 'full' || w.role === 'admin')) return true; }
+  return false;
+}
 
 const hits = new Map();
 function limited(req, bucket, max, windowMs) {

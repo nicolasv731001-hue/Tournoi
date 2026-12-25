@@ -42,8 +42,20 @@
     <div class="screen"><b>📱</b><h3>Spectateurs</h3><p>Un QR code à scanner : résultats, classement, planning et alertes sur « mon équipe », en direct.</p></div>
   </div>
 
-  <div class="card" id="relogCard"><h3>🔑 Se reconnecter à un tournoi</h3><p class="mut" style="margin:.2rem 0 .8rem">Vous avez perdu votre lien ou changé de téléphone ? Organisateur, co-animateur, arbitre ou capitaine : saisissez votre code personnel.</p><div id="relogBox"></div></div>
+  <div class="card" id="orgaLogin" hidden>
+    <h3 id="olTitle">🔐 Espace organisateur</h3>
+    <p class="mut" id="olHint" style="margin:.2rem 0 .8rem">Connectez-vous pour créer et piloter vos tournois.</p>
+    <form id="olForm" autocomplete="on">
+      <div class="fld"><label class="f" for="olUser">Identifiant</label><input type="text" id="olUser" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40"></div>
+      <div class="fld" style="margin-top:.5em"><label class="f" for="olPass">Mot de passe</label><input type="password" id="olPass" name="password" autocomplete="current-password" maxlength="200"></div>
+      <div class="fld" id="olPass2w" style="margin-top:.5em" hidden><label class="f" for="olPass2">Confirmer le mot de passe</label><input type="password" id="olPass2" autocomplete="new-password" maxlength="200"></div>
+      <div id="olErr" class="chip bad" hidden style="margin:.6em 0"></div>
+      <button class="btn pri lg block" id="olGo" type="submit" style="margin-top:.7em">Se connecter →</button>
+    </form>
+  </div>
 
+  <div id="orgaArea" hidden>
+  <div class="row" style="justify-content:space-between;align-items:center;margin:.2rem 0 .6rem"><span class="chip ok" id="olWho"></span><span class="row"><button class="btn sm ghost" id="olPwd">🔑 Mot de passe</button><button class="btn sm ghost" id="olOut">⎋ Se déconnecter</button></span></div>
   <div class="card" id="mineCard" hidden>
     <h3>Mes tournois sur cet appareil</h3>
     <div id="mine"></div>
@@ -71,12 +83,16 @@
     <button class="btn block" id="evCreate" style="margin-top:.6em">Créer l’événement →</button>
   </div>
 
+  </div>
+
+  <div class="card" id="relogCard"><h3>🔑 J’ai un code (arbitre, capitaine, co-animateur…)</h3><p class="mut" style="margin:.2rem 0 .8rem">Vous avez perdu votre lien ou changé de téléphone ? Organisateur, co-animateur, arbitre ou capitaine : saisissez votre code personnel.</p><div id="relogBox"></div></div>
+
   <div class="card">
     <h3>Je suis spectateur</h3>
     <div class="row nw"><input type="text" id="code" placeholder="Code du tournoi (ex : k7m2qa)" maxlength="12" style="max-width:20em"><button class="btn" id="join">Suivre en direct</button></div>
   </div>
 
-  <footer>Tournoi Pro · gratuit, sans compte ni publicité · vos données sont enregistrées sur le serveur de l’organisateur</footer>
+  <footer>Tournoi Pro · gratuit, sans publicité · aucun compte pour le public · vos données sont enregistrées sur le serveur de l’organisateur</footer>
 </div>
 
 <script src="/engine.js"></script>
@@ -120,7 +136,7 @@
     $('create').disabled = true; $('err').hidden = true;
     try {
       const r = await fetch('/api/create', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state: st }) });
-      const d = await r.json();
+      const d = await r.json(); need(r, d);
       if (!r.ok) throw new Error(d.error || 'erreur');
       localStorage.setItem('tp_list', JSON.stringify([{ id: d.id, token: d.token, name, ts: Date.now() }].concat(list()).slice(0, 30)));
       localStorage.setItem('tp_token_' + d.id, d.token);
@@ -136,7 +152,7 @@
     $('evCreate').disabled = true; $('err').hidden = true;
     try {
       const r = await fetch('/api/event', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, states }) });
-      const d = await r.json(); if (!r.ok) throw new Error(d.error || 'erreur');
+      const d = await r.json(); need(r, d); if (!r.ok) throw new Error(d.error || 'erreur');
       const add = d.cats.map((c) => ({ id: c.tid, token: c.token, name: name + ' — ' + c.label, ts: Date.now() }));
       localStorage.setItem('tp_list', JSON.stringify(add.concat(list()).slice(0, 30)));
       add.forEach((c) => localStorage.setItem('tp_token_' + c.id, c.token));
@@ -144,6 +160,46 @@
       location.href = `/e/${d.id}#k=${d.token}`;
     } catch (e) { $('err').textContent = 'Création impossible : ' + e.message; $('err').hidden = false; $('evCreate').disabled = false; }
   };
+
+  // ── Connexion organisateur ──
+  let orgaMode = 'login';
+  const show = (id, on) => { $(id).hidden = !on; };
+  function orgaUI(st) {
+    const ok = !!st.ok; orgaMode = st.mode;
+    show('orgaLogin', !ok); show('orgaArea', ok);
+    $('olWho').textContent = ok ? '👤 ' + st.user : '';
+    $('olPwd').hidden = !!st.env;
+    if (!ok) {
+      const setup = st.mode === 'setup';
+      $('olTitle').textContent = setup ? '🔐 Créer votre compte organisateur' : '🔐 Espace organisateur';
+      $('olHint').textContent = setup ? 'Première utilisation : choisissez un identifiant et un mot de passe (8 caractères minimum). Vous en aurez besoin pour créer des tournois.' : 'Connectez-vous pour créer et piloter vos tournois.';
+      show('olPass2w', setup); $('olGo').textContent = setup ? 'Créer mon compte →' : 'Se connecter →';
+      $('olPass').autocomplete = setup ? 'new-password' : 'current-password';
+    }
+  }
+  async function orgaLoad() { try { orgaUI(await (await fetch('/api/orga', { cache: 'no-store' })).json()); } catch (e) { orgaUI({ ok: false, mode: 'login' }); } }
+  $('olForm').addEventListener('submit', async (e) => {
+    e.preventDefault(); $('olErr').hidden = true;
+    const user = $('olUser').value.trim(), pass = $('olPass').value;
+    if (orgaMode === 'setup' && pass !== $('olPass2').value) { $('olErr').textContent = 'Les deux mots de passe sont différents.'; $('olErr').hidden = false; return; }
+    $('olGo').disabled = true;
+    try {
+      const r = await fetch(orgaMode === 'setup' ? '/api/orga/setup' : '/api/orga/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user, pass }) });
+      const d = await r.json(); if (!r.ok) throw new Error(d.error || 'erreur');
+      $('olPass').value = ''; $('olPass2').value = ''; await orgaLoad();
+      const c = $('create'); if (c) c.scrollIntoView({ block: 'center' });
+    } catch (er) { $('olErr').textContent = er.message; $('olErr').hidden = false; }
+    $('olGo').disabled = false;
+  });
+  $('olOut').onclick = async () => { await fetch('/api/orga/logout', { method: 'POST' }); orgaLoad(); window.scrollTo(0, 0); };
+  $('olPwd').onclick = async () => {
+    const old = prompt('Ancien mot de passe :'); if (old == null) return;
+    const pass = prompt('Nouveau mot de passe (8 caractères minimum) :'); if (pass == null) return;
+    const r = await fetch('/api/orga/password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ old, pass }) });
+    const d = await r.json(); alert(r.ok ? 'Mot de passe modifié.' : (d.error || 'Erreur'));
+  };
+  const need = (r, d) => { if (r.status === 401 && d.login) { orgaLoad(); throw new Error('Votre session a expiré : reconnectez-vous.'); } };
+  orgaLoad();
   const join = () => { const c = $('code').value.trim().toLowerCase(); if (c) location.href = '/w/' + encodeURIComponent(c); };
   $('join').onclick = join;
   $('code').addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });

@@ -1138,7 +1138,7 @@
         const o = JSON.parse(r.result);
         if (o && o.format === 'tournoi-pro') {
           if (!confirm('Cette sauvegarde complète va créer un NOUVEAU tournoi (liens arbitres conservés). Continuer ?')) { el.value = ''; return; }
-          fetch('/api/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: r.result }).then((q) => q.json().then((d) => ({ ok: q.ok, d }))).then(({ ok, d }) => {
+          fetch('/api/import', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Token': token }, body: r.result }).then((q) => q.json().then((d) => ({ ok: q.ok, d }))).then(({ ok, d }) => {
             if (!ok) return UI.toast(d.error || 'Import impossible', 'bad', 5000);
             remember(d.id, d.token, (o.state && o.state.meta && o.state.meta.name) || 'Tournoi importé'); window.open(`/c/${d.id}#k=${d.token}`, '_blank'); UI.toast('Tournoi importé : nouvel onglet ouvert', 'ok');
           }).catch(() => UI.toast('Import impossible', 'bad'));
@@ -1167,7 +1167,7 @@
   };
   A.duplicate = async () => {
     const c = TP.clone(S); TP.resetTournament(c, true); c.meta.name += ' (copie)'; c.display.mode = 'auto'; delete c.id;
-    const r = await fetch('/api/create', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state: c }) });
+    const r = await fetch('/api/create', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Token': token }, body: JSON.stringify({ state: c }) });
     const d = await r.json();
     if (!r.ok) return UI.toast(d.error || 'Erreur', 'bad');
     remember(d.id, d.token, c.meta.name);
