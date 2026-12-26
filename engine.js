@@ -1091,11 +1091,15 @@
   // Prévision de fin : dernier match non terminé + retard actuel (nowMin = minutes depuis minuit, heure locale)
   TP.forecastEnd = (S, now, nowMin) => {
     if (nowMin == null || isNaN(nowMin) || S.phase === 'setup') return null;
+    // Programme prévu un autre jour : l'heure du jour n'a aucun rapport avec le planning → pas de prévision
+    if (S.settings.date && now) { const d = new Date(now), ds = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); if (S.settings.date !== ds) return null; }
     const rest = S.matches.filter((m) => m.status !== 'done' && !m.bye && !m.forfeit && m.t != null);
     const live = S.matches.filter((m) => m.status === 'live');
     if (!rest.length && !live.length) return null;
     let delay = 0;
     rest.forEach((m) => { if (m.status === 'scheduled' && m.t < nowMin) delay = Math.max(delay, nowMin - m.t); });
+    // Rien n'a encore démarré et le retard dépasse 3 h : le programme n'est pas celui du jour (test, tournoi reporté) → pas de prévision absurde
+    if (delay > 180 && !live.length && !S.matches.some((m) => m.status === 'done')) return null;
     let end = 0;
     rest.forEach((m) => { if (m.status === 'scheduled') end = Math.max(end, m.t + delay + TP.matchDur(S, m)); });
     live.forEach((m) => { end = Math.max(end, nowMin + Math.max(0, TP.remainingMin(S, m, now))); });
@@ -1308,6 +1312,49 @@
     S.history.push(sm);
     S.history.sort((a, b) => a.edition - b.edition);
     return sm;
+  };
+
+
+  /* ============ Fusion à trois voies (deux animateurs en même temps) ============
+     base = état serveur que l'animateur connaissait ; mine = son état ; theirs = état serveur actuel.
+     Chaque donnée modifiée par un seul des deux est conservée ; si les deux ont modifié la MÊME donnée, c'est « mine » qui gagne (comptée dans `conflicts`). */
+  TP.merge = (base, mine, theirs) => {
+    const J = JSON.stringify, eq = (a, b) => J(a) === J(b), isObj = (x) => x && typeof x === 'object' && !Array.isArray(x);
+    const idList = (a) => Array.isArray(a) && a.every((x) => isObj(x) && x.id != null);
+    let conflicts = 0;
+    const mergeList = (b, m, t) => {
+      const mb = new Map(b.map((x) => [x.id, x])), mm = new Map(m.map((x) => [x.id, x])), mt = new Map(t.map((x) => [x.id, x]));
+      const res = new Map();
+      for (const id of new Set([...mb.keys(), ...mm.keys(), ...mt.keys()])) {
+        const bi = mb.get(id), mi = mm.get(id), ti = mt.get(id);
+        if (bi === undefined) { if (mi && ti) { if (eq(mi, ti)) res.set(id, mi); else { conflicts++; res.set(id, mi); } } else res.set(id, mi || ti); continue; }
+        if (!mi) { if (!ti || eq(ti, bi)) continue; conflicts++; res.set(id, ti); continue; }  // supprimé par moi
+        if (!ti) { if (eq(mi, bi)) continue; conflicts++; res.set(id, mi); continue; }         // supprimé par l'autre
+        res.set(id, eq(mi, bi) ? ti : eq(ti, bi) ? mi : eq(mi, ti) ? mi : isObj(bi) ? go(bi, mi, ti) : (conflicts++, mi));
+      }
+      const order = t.map((x) => x.id).filter((id) => res.has(id)), seen = new Set(order);
+      let prev = null;
+      for (const x of m) { // mes ajouts : placés après leur prédécesseur dans ma liste
+        if (res.has(x.id) && !seen.has(x.id)) { const at = prev == null ? 0 : order.indexOf(prev) + 1; order.splice(at, 0, x.id); seen.add(x.id); }
+        prev = x.id;
+      }
+      return order.map((id) => res.get(id));
+    };
+    const go = (b, m, t) => {
+      const out = {};
+      for (const k of new Set([...Object.keys(b || {}), ...Object.keys(m), ...Object.keys(t)])) {
+        const bv = (b || {})[k], mv = m[k], tv = t[k];
+        if (eq(mv, bv)) { if (k in t) out[k] = tv; continue; }
+        if (eq(tv, bv)) { if (k in m) out[k] = mv; continue; }
+        if (eq(mv, tv)) { out[k] = mv; continue; }
+        if (Array.isArray(bv) && idList(bv) && idList(mv) && idList(tv)) out[k] = mergeList(bv, mv, tv);
+        else if (isObj(bv) && isObj(mv) && isObj(tv)) out[k] = go(bv, mv, tv);
+        else { conflicts++; if (k in m) out[k] = mv; }
+      }
+      return out;
+    };
+    const state = go(base, mine, theirs);
+    return { state, conflicts };
   };
 
   /* ============ Diff / patch (diffusion légère vers les spectateurs) ============ */

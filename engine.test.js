@@ -443,4 +443,34 @@ ok('1 ou 2 mi-temps selon la phase', () => {
   S.settings.koPer = 2; assert.strictEqual(TP.matchPeriods(S, qf), 2); S.settings.finalPer = 0; assert.strictEqual(TP.matchPeriods(S, fin), 2);
 });
 
+ok('fusion à trois voies : deux animateurs, rien n’est perdu', () => {
+  const S = TP.newState({ name: 'T', sport: 'futsal', format: 'groups' }); TP.demoTeams(S, 6); TP.start(S);
+  const base = TP.clone(S), A = TP.clone(S), B = TP.clone(S);
+  A.matches[0].sa = 2; A.matches[0].status = 'live'; A.meta.name = 'Nom A';
+  B.matches[1].sb = 1; B.matches[1].status = 'live'; B.settings.breakMin = 9;
+  const r = TP.merge(base, A, B);
+  assert.strictEqual(r.conflicts, 0); assert.strictEqual(r.state.matches[0].sa, 2); assert.strictEqual(r.state.matches[1].sb, 1);
+  assert.strictEqual(r.state.meta.name, 'Nom A'); assert.strictEqual(r.state.settings.breakMin, 9);
+  // même match, champs différents → les deux sont gardés ; même champ → conflit compté, « mine » gagne
+  const C = TP.clone(S), D = TP.clone(S), E = TP.clone(S); C.matches[0].sa = 3; D.matches[0].note = 'retard'; E.matches[0].sa = 5;
+  const r2 = TP.merge(base, C, D); assert.strictEqual(r2.state.matches[0].sa, 3); assert.strictEqual(r2.state.matches[0].note, 'retard'); assert.strictEqual(r2.conflicts, 0);
+  const r3 = TP.merge(base, C, E); assert.strictEqual(r3.state.matches[0].sa, 3); assert.strictEqual(r3.conflicts, 1);
+  // ajouts simultanés d'équipes et suppression
+  const G = TP.clone(S), H = TP.clone(S); TP.addTeam(G, 'G'); TP.addTeam(H, 'H');
+  assert.strictEqual(TP.merge(base, G, H).state.teams.length, base.teams.length + 2);
+  const I = TP.clone(S); I.announcements = [{ id: 'a1', text: 'x' }]; const J = TP.clone(S);
+  assert.strictEqual(TP.merge(base, I, J).state.announcements.length, 1);
+});
+
+ok('prévision de fin : pas de retard absurde hors du jour du programme', () => {
+  const S = TP.newState({ name: 'T', sport: 'futsal', format: 'groups' }); TP.demoTeams(S, 6); TP.start(S);
+  const at = (h, mi) => new Date(2026, 5, 10, h, mi).getTime();
+  S.settings.date = '2026-06-11';                                  // programme prévu le lendemain
+  assert.strictEqual(TP.forecastEnd(S, at(18, 0), 18 * 60), null);
+  S.settings.date = '2026-06-10';                                  // même jour, rien démarré, 9 h de retard → pas de prévision
+  assert.strictEqual(TP.forecastEnd(S, at(18, 0), 18 * 60), null);
+  const f = TP.forecastEnd(S, at(9, 20), 9 * 60 + 20);             // 20 min de retard le matin : prévision normale
+  assert.ok(f && f.delay === 20 && f.end > 9 * 60 + 20);
+});
+
 console.log(`\n${n} tests OK`);

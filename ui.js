@@ -301,6 +301,7 @@
       };
     }
     open();
+    if (o.role === 'control' || o.role === 'display') { const iv = setInterval(() => { if (closed) return clearInterval(iv); fetch('/api/health?ka=2', { cache: 'no-store' }).catch(() => {}); }, 4 * 60e3); }
     net.refetch = refetch;
     return net;
   };

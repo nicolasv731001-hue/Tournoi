@@ -241,9 +241,15 @@
   // sauvegarde GitHub
   let bkTimer = 0;
   const ago = (ts) => { const s = Math.max(0, Math.round((Date.now() - ts) / 1000)); return s < 60 ? 'il y a ' + s + ' s' : s < 3600 ? 'il y a ' + Math.round(s / 60) + ' min' : s < 86400 ? 'il y a ' + Math.round(s / 3600) + ' h' : 'le ' + new Date(ts).toLocaleDateString('fr-FR'); };
+  function keepLine(k) {
+    if (!k) return '';
+    if (!k.url) return '<br>⏱ Maintien éveillé : inactif ici (adresse publique inconnue — normal en local ; sur Render elle est automatique).';
+    return '<br>⏱ Maintien éveillé : ' + (k.active ? '<b style="color:var(--ok,#4ade80)">actif</b> (un tournoi est en cours)' : 'en attente (aucun tournoi en cours)') + (k.last ? ' · dernier signal ' + ago(k.last) : '') + (k.err ? ' · <span style="color:#fca5a5">' + esc(k.err) + '</span>' : '');
+  }
   function bkDraw(d) {
     const chip = $('bkChip'), info = $('bkInfo');
     $('bkLink').hidden = !d.configured; if (d.configured) $('bkLink').href = d.link;
+    setTimeout(() => { info.innerHTML += keepLine(d.keep); }, 0);
     if (!d.configured) {
       chip.className = 'chip warn'; chip.textContent = '⚠ Non configurée';
       info.innerHTML = 'Sur Render (Environment), ajoutez <b>BACKUP_GITHUB_REPO</b> (compte/depot, dépôt <b>privé</b>) et <b>BACKUP_GITHUB_TOKEN</b>. Sans cela, vos tournois sont perdus à chaque redémarrage du serveur gratuit.' + (d.hasRepo || d.hasToken ? '<br><b>Une seule des deux est renseignée.</b>' : '');

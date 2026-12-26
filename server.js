@@ -12,7 +12,9 @@ const ASSETS = typeof __ASSETS !== 'undefined' ? __ASSETS : null; // rempli par 
 const PORT = +process.env.PORT || 3000;
 const DATA_DIR = process.env.DATA_DIR || __dirname;
 const PUB = __dirname;
-const NOT_PUBLIC = new Set(['server.js', 'server-unique.js', 'build-single.js', 'engine.test.js']);
+const NOT_PUBLIC = new Set(['server.js', 'server-unique.js', 'build-single.js', 'engine.test.js', 'server.test.js', 'e2e.test.js', 'check.js']);
+const CTRL_PART = /^control\.\d+-[A-Za-z0-9-]+\.js$/; // sources de control.js (assemblées à la volée)
+const ctrlParts = () => { try { return fs.readdirSync(PUB).filter((f) => CTRL_PART.test(f)).sort((a, b) => parseInt(a.split('.')[1], 10) - parseInt(b.split('.')[1], 10)); } catch (e) { return []; } };
 const PUBLIC_RE = /^[A-Za-z0-9_-]+\.(html|css|js|webmanifest)$/;
 const MAX_BODY = 3 * 1024 * 1024;
 const KEEP_DAYS = +process.env.KEEP_DAYS || 90;
@@ -115,13 +117,40 @@ if (BK.on) {
   if (empty) { try { require('child_process').execFileSync(process.execPath, ['-e', '(' + bkRestoreMain.toString() + ')()'], { env: Object.assign({}, process.env, { DATA_DIR }), stdio: 'inherit', timeout: 60000 }); } catch (e) { console.log('Restauration GitHub interrompue :', e.message); } }
 }
 
+// Instantanés récents (révision → JSON) : sert de base à la fusion quand deux animateurs enregistrent en même temps
+const SNAP_MAX = 30, SNAP_BYTES = 6e6;
+function snapRev(t) {
+  if (!t.snaps) t.snaps = new Map();
+  const js = JSON.stringify(t.state); t.snaps.set(t.rev, js);
+  let total = 0; for (const v of t.snaps.values()) total += v.length;
+  for (const k of t.snaps.keys()) { if (t.snaps.size <= SNAP_MAX && total <= SNAP_BYTES) break; if (t.snaps.size <= 2) break; total -= t.snaps.get(k).length; t.snaps.delete(k); }
+}
+
+/* ---------- Maintien éveillé pendant un tournoi ----------
+   L'offre gratuite de Render endort le serveur après ~15 min sans visite. Tant qu'un tournoi est EN COURS (démarré, ni terminé ni clôturé,
+   modifié depuis moins de 14 h), le serveur s'appelle lui-même toutes les 5 minutes sur son adresse publique. Il s'arrête tout seul à la fin. */
+const KA = { url: (process.env.KEEPALIVE_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, ''), every: Math.max(1, +process.env.KEEPALIVE_MIN || 5), last: 0, count: 0, err: '', active: false };
+function kaActive() {
+  const now = Date.now();
+  for (const t of T.values()) { const st = t.state || {}; if (st.phase && st.phase !== 'setup' && st.phase !== 'done' && !(st.meta && st.meta.closed) && now - (t.updated || 0) < 14 * 3600e3) return true; }
+  return false;
+}
+async function kaTick(force) {
+  KA.active = kaActive();
+  if ((!KA.active && !force) || !KA.url) return;
+  try {
+    const r = await fetch(KA.url + '/api/health?ka=1', { headers: { 'User-Agent': 'tournoi-pro-keepalive' }, signal: AbortSignal.timeout(20000) });
+    KA.last = Date.now(); KA.count++; KA.err = r.ok ? '' : 'réponse ' + r.status;
+  } catch (e) { KA.err = String(e.message || e).slice(0, 120); }
+}
+
 /* ---------- Stockage ---------- */
 // t.keys : clés d'animateurs / arbitres · t.inbox : inscriptions · t.reports : scores saisis par les capitaines · t.social : pronostics, votes, photos
 function mkT(id, token, state, rev, o) {
   o = o || {};
   const t = { id, token, state, rev: rev || 1, updated: o.updated || Date.now(), clients: new Set(), timer: null,
     keys: o.keys || [], inbox: o.inbox || [], reports: o.reports || {}, social: o.social || { preds: {}, votes: {}, photos: [] }, push: o.push || {}, log: o.log || [], pin: o.pin || '', lastEv: (state && state.event && state.event.id) || '' };
-  ensureCodes(t); return t;
+  ensureCodes(t); if (state) snapRev(t); return t;
 }
 const T = new Map(); // id -> { id, token, state, rev, clients:Set, updated, timer }
 const CODE_ALPHA = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // sans I, L, O, 0, 1 (confusions)
@@ -147,7 +176,7 @@ const TOKEN_RE = /^[A-Za-z0-9]{10,64}$/;
         if (Date.now() - (o.updated || 0) > KEEP_DAYS * 864e5) { fs.unlinkSync(path.join(DATA_DIR, f)); continue; }
         T.set(o.id, mkT(o.id, o.token, o.state, o.rev || 0, o));
         n++;
-      } catch (e) { /* fichier corrompu : ignoré */ }
+      } catch (e) { if (process.env.TP_DEBUG) console.error("chargement", f, e.message); /* fichier corrompu : ignoré */ }
     }
   } catch (e) { /* pas de dossier */ }
   console.log(`${n} tournoi(s) rechargé(s)`);
@@ -209,11 +238,15 @@ function lanUrls() {
 const ACACHE = new Map(); // fichier statique → { stamp, body, gz, etag }
 function sendAsset(res, rel, req) {
   rel = rel.replace(/^\/+/, '');
-  if (!PUBLIC_RE.test(rel) || NOT_PUBLIC.has(rel)) { res.writeHead(404); return res.end('Introuvable'); }
+  if (!PUBLIC_RE.test(rel) || NOT_PUBLIC.has(rel) || CTRL_PART.test(rel)) { res.writeHead(404); return res.end('Introuvable'); }
   const ext = path.extname(rel).toLowerCase();
   let stamp, load;
   if (ASSETS) { if (!(rel in ASSETS)) { res.writeHead(404); return res.end('Introuvable'); } stamp = 'a'; load = () => Buffer.from(ASSETS[rel]); }
-  else {
+  else if (rel === 'control.js' && ctrlParts().length) { // control.js est assemblé depuis control.1-….js, control.2-….js, …
+    const ps = ctrlParts().map((f) => path.join(PUB, f));
+    try { stamp = ps.map((f) => { const s = fs.statSync(f); return s.mtimeMs + ':' + s.size; }).join('|'); } catch (e) { res.writeHead(404); return res.end('Introuvable'); }
+    load = () => Buffer.from(ps.map((f) => fs.readFileSync(f, 'utf8')).join('\n'));
+  } else {
     const file = path.normalize(path.join(PUB, rel)); let stt;
     try { stt = fs.statSync(file); } catch (e) { res.writeHead(404); return res.end('Introuvable'); }
     if (!file.startsWith(PUB + path.sep) || stt.isDirectory()) { res.writeHead(404); return res.end('Introuvable'); }
@@ -332,6 +365,7 @@ async function api(req, res, u) {
   const p = u.pathname, method = req.method;
   if (p === '/api/event' || p.startsWith('/api/event/')) return eventApi(req, res, u);
   if (p === '/api/health') return json(res, { ok: true, tournaments: T.size, up: Math.round(process.uptime()) });
+  if (p === '/api/orga/keepalive' && method === 'POST') { if (!orgaSession(req)) return json(res, { error: 'Connectez-vous d’abord.' }, 401); await kaTick(true); return json(res, { url: KA.url, last: KA.last, count: KA.count, err: KA.err || (KA.url ? '' : 'Adresse publique inconnue (variable RENDER_EXTERNAL_URL ou KEEPALIVE_URL).') }); }
   if (p === '/api/push/key') return json(res, { key: VAPID.pub });
   if (p === '/api/push/pending') {
     const q = pendingPush.get(u.searchParams.get('e') || '') || [];
@@ -362,7 +396,7 @@ async function api(req, res, u) {
   if (p === '/api/orga/backup') { // état de la sauvegarde GitHub + test réel (écriture d'un fichier-témoin, envoi de tout, relecture)
     if (!orgaSession(req)) return json(res, { error: 'Connectez-vous d’abord.' }, 401);
     const link = BK.on ? 'https://github.com/' + BK.repo + '/tree/' + encodeURIComponent(BK.branch) + '/' + BK.dir : '';
-    const base = { configured: BK.on, repo: BK.on ? BK.repo : '', branch: BK.branch, dir: BK.dir, link, last: BK.last, err: BK.err, pending: BK.dirty.size + BK.del.size, sent: BK.sent, tournaments: T.size, hasRepo: !!BK.repo, hasToken: !!BK.token };
+    const base = { configured: BK.on, repo: BK.on ? BK.repo : '', branch: BK.branch, dir: BK.dir, link, last: BK.last, err: BK.err, pending: BK.dirty.size + BK.del.size, sent: BK.sent, tournaments: T.size, hasRepo: !!BK.repo, hasToken: !!BK.token, keep: { url: KA.url, every: KA.every, active: kaActive(), last: KA.last, count: KA.count, err: KA.err } };
     if (method === 'GET') return json(res, base);
     if (method !== 'POST') return json(res, { error: 'méthode' }, 405);
     if (limited(req, 'bktest', 12, 600e3)) return json(res, { error: 'Trop de tests, patientez quelques minutes.' }, 429);
@@ -471,26 +505,39 @@ async function api(req, res, u) {
     if (!ID_RE.test(id)) return json(res, { error: 'identifiant invalide' }, 400);
     const token = req.headers['x-token'] || '';
     if (!TOKEN_RE.test(token)) return json(res, { error: 'clé invalide' }, 401);
-    const state = await readBody(req);
+    let state = await readBody(req);
     if (!state || typeof state !== 'object' || !Array.isArray(state.matches) || !state.settings || !saneState(state)) return json(res, { error: 'état invalide ou trop volumineux' }, 400);
     state.id = id; state.meta = state.meta || {};
     if (!t) { // recréation (serveur redémarré sans disque persistant) : le contrôle renvoie sa copie locale
       const nt = mkT(id, token, state, 1);
-      T.set(id, nt); save(nt);
+      T.set(id, nt); snapRev(nt); save(nt);
       return json(res, { rev: 1, created: true });
     }
     const who = authOf(t, token);
     if (!who || (who.role !== 'full' && who.role !== 'admin')) return json(res, { error: 'clé refusée' }, 403);
     const wasClosed = !!t.state.meta.closed;
+    // Conflit d'édition : l'animateur est parti d'une révision plus ancienne que celle du serveur → fusion à trois voies
+    let merged = false, conflicts = 0;
+    const baseRev = parseInt(req.headers['x-base-rev'], 10) || 0;
+    if (baseRev && baseRev < t.rev) {
+      const snap = t.snaps && t.snaps.get(baseRev);
+      if (snap) {
+        try {
+          const r = TP.merge(JSON.parse(snap), state, t.state);
+          if (r.state && Array.isArray(r.state.matches) && r.state.settings && saneState(r.state)) { r.state.id = id; r.state.meta = r.state.meta || {}; state = r.state; merged = true; conflicts = r.conflicts; }
+        } catch (e) { /* repli : le dernier gagne */ }
+      }
+    }
     const patch = TP.diff(t.state, state);
-    if (!patch) return json(res, { rev: t.rev });
-    logDiff(t, t.state, state, who.role === 'full' ? 'Animateur' : 'Co-animateur' + (who.label ? ' ' + who.label : ''));
+    if (!patch) return json(res, { rev: t.rev, merged, conflicts });
+    logDiff(t, t.state, state, (who.role === 'full' ? 'Animateur' : 'Co-animateur' + (who.label ? ' ' + who.label : '')) + (merged ? ' (fusion)' : ''));
     const base = t.rev;
-    t.rev++; t.state = state; t.updated = Date.now();
-    broadcast(t, 'patch', { base, rev: t.rev, patch, by: req.headers['x-client'] || '', serverTime: Date.now() });
+    t.rev++; t.state = state; t.updated = Date.now(); snapRev(t);
+    // si fusionné, l'émetteur doit aussi recevoir le résultat (by vide) ; sinon il ignore son propre patch
+    broadcast(t, 'patch', { base, rev: t.rev, patch, by: merged ? '' : (req.headers['x-client'] || ''), serverTime: Date.now() });
     save(t); pushCheck(t);
     if (!wasClosed && state.meta.closed) { t.push = {}; t.callSent = {}; setTimeout(() => { for (const c of [...t.clients]) if (c.role !== 'control' && c.role !== 'display') { try { c.res.end(); } catch (e) { /* */ } t.clients.delete(c); } schedulePresence(t); }, 900); }
-    return json(res, { rev: t.rev });
+    return json(res, { rev: t.rev, merged, conflicts });
   }
 
   if (method === 'DELETE') {
@@ -601,7 +648,7 @@ function commit(t, fn, by, label) {
   if (!patch) return false;
   logDiff(t, t.state, next, label || (by ? '' : 'Serveur'));
   const base = t.rev;
-  t.rev++; t.state = next; t.updated = Date.now();
+  t.rev++; t.state = next; t.updated = Date.now(); snapRev(t);
   broadcast(t, 'patch', { base, rev: t.rev, patch, by: by || 'srv', serverTime: Date.now() });
   save(t); pushCheck(t);
   return true;
@@ -1048,6 +1095,7 @@ if (BK.on) {
   console.log(`  Sauvegarde GitHub active → ${BK.repo} (${BK.dir}/), après chaque saisie (groupé, ≥ ${BK.minGap / 1000} s) et toutes les ${BK.every} min`);
 }
 server.listen(PORT, () => {
+  { const iv = setInterval(kaTick, process.env.KEEPALIVE_SEC ? Math.max(1, +process.env.KEEPALIVE_SEC) * 1000 : KA.every * 60e3); iv.unref(); setTimeout(kaTick, 30000).unref(); if (KA.url) console.log(`  Maintien éveillé pendant un tournoi → ${KA.url} (toutes les ${KA.every} min)`); }
   console.log(`\n  Tournoi Pro prêt  →  http://localhost:${PORT}`);
   lanUrls().forEach((u) => console.log(`  Sur le réseau local →  ${u}   (téléphones du même Wi‑Fi)`));
   console.log('');

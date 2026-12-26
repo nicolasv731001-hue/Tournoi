@@ -1,0 +1,21 @@
+# Contrôle automatique à chaque modification (GitHub Actions).
+# À placer dans le dépôt sous le nom  .github/workflows/ci.yml  (sur GitHub : Add file → Create new file → saisir ce chemin → coller ce contenu).
+name: Contrôle
+on:
+  push:
+  pull_request:
+jobs:
+  controle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Navigateur de test (facultatif : sans lui, l'étape « bout en bout » est ignorée)
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Tests (syntaxe, pages, moteur, serveur, build, navigateur, secrets)
+        run: node check.js

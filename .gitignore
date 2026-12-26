@@ -1,3 +1,7 @@
 node_modules
 tournoi_*.json
+evenement_*.json
 server-unique.js
+organisateur.json
+vapid.json
+.env
