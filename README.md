@@ -221,3 +221,5 @@ La **durée d'un match** est celle du programme (Paramètres → Planning) et el
 - Inscription publique : un logo collé n'apparaît qu'après votre validation (onglet Demandes). Si les inscriptions sont acceptées automatiquement, seuls les logos de la bibliothèque sont utilisés.
 - Fichiers : `clubs.js` (liste livrée), `clubs-ui.js` (recherche), `clubs_perso.json` (vos ajouts, créé dans `DATA_DIR`, sauvegardé avec les tournois sur le dépôt GitHub privé). Sans disque permanent ni dépôt de sauvegarde, vos ajouts sont perdus au redémarrage de Render.
 - Les logos appartiennent aux clubs : demandez leur accord avant une utilisation commerciale.
+- Une équipe qui a un logo n'affiche plus sa couleur ; si le logo est retiré, la couleur revient.
+- **Niveaux en texte** : D1, R2, N1, Débutant, Débrouillé, Confirmé… ou un nombre (1 = le plus fort). Ils comptent dans le tirage « Par niveau ». Pour vos propres noms : onglet Équipes → « Ordre des niveaux ». Aussi disponible à l'import et à l'inscription.

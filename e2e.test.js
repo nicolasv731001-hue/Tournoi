@@ -91,13 +91,18 @@ const step = async (name, fn) => { try { await fn(); n++; console.log('  ✓', n
     await p.fill('#newTeam', 'rc lens'); await p.locator('.clsug [data-clk]', { hasText: 'RC Lens' }).first().click(); await wait(500);
     await p.fill('#newTeam', 'AS Cessieu'); await p.press('#newTeam', 'Enter'); await wait(700);
     let t = await get(); if (t.map((x) => x.name).join() !== 'RC Lens,RC Lens 2,AS Cessieu' || !t[0].logo || !t[1].logo || t[1].club !== 'RC Lens' || t[2].logo) throw new Error('ajout incorrect : ' + t.map((x) => x.name + (x.logo ? '+' : '-')));
+    for (const [i, v] of ['R1', 'd 2', 'Débrouillé'].entries()) { await p.locator('.trow .lvl').nth(i).fill(v); await p.locator('.trow .lvl').nth(i).press('Tab'); await wait(250); }
+    await wait(500); t = await get(); if (t.map((x) => x.level).join() !== 'R1,D2,Débrouillé' || !(t[0].seed < t[1].seed && t[1].seed < t[2].seed)) throw new Error('niveaux : ' + JSON.stringify(t.map((x) => [x.level, x.seed])));
+    if ((await p.$$('.trow input[type=color]')).length !== 1) throw new Error('la couleur doit disparaître quand il y a un logo');
+    const xs = (s) => p.$$eval(s + ' > *', (l) => l.map((n) => Math.round(n.getBoundingClientRect().left))); const hx = await xs('.trow.h'), rx = await xs('.trow:not(.h)'); for (const i of [1, 2, 3, 4]) if (Math.abs(hx[i] - rx[i]) > 1) throw new Error('en-tête du tableau décalé : ' + hx + ' / ' + rx.slice(0, 7));
+    if (process.env.SHOT) await p.locator('.trow').nth(1).locator('..').screenshot({ path: process.env.SHOT + '-row.png' });
     await p.locator('.trow .lgb').nth(2).click(); await p.waitForSelector('#lpOk'); if (!/AS%20Cessieu/.test(await p.getAttribute('[data-clweb]', 'href'))) throw new Error('lien de recherche');
     await paste(); await p.waitForSelector('#lpOk:not([disabled])'); await p.click('#lpOk'); await wait(900); t = await get(); if (!t[2].logo) throw new Error('logo collé absent');
     await p.click('[data-a="clubLib"]'); await p.fill('#clQ', 'cessieu'); await p.waitForSelector('#clR img'); if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '-lib.png' }); await p.click('.modal [data-a="closeModal"]');
     if (process.env.SHOT) { await p.fill('#newTeam', 'grenoble'); await wait(500); await p.screenshot({ path: process.env.SHOT + '-eq.png' }); }
     await p.goto(B + '/i/' + c.id); await p.setViewportSize({ width: 390, height: 900 }); await p.waitForSelector('#nm'); await p.fill('#nm', 'cessi'); await p.waitForSelector('.clsug [data-clk] img'); if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '-ins.png' });
     await p.locator('.clsug [data-clk]').first().click(); if ((await p.inputValue('#nm')) !== 'AS Cessieu 2') throw new Error('nom proposé : ' + (await p.inputValue('#nm'))); await p.waitForSelector('#lgp img');
-    await p.click('#go'); await p.waitForSelector('.msg.ok'); await p.context().close();
+    await p.fill('#lv', 'Débutant'); await p.click('#go'); await p.waitForSelector('.msg.ok'); await p.context().close();
   });
   await step('déconnexion de l’animateur', async () => {
     await pg.goto(B + '/c/' + id); await pg.waitForSelector('[data-a="logout"]'); await pg.click('[data-a="logout"]'); await wait(800);

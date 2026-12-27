@@ -14,6 +14,7 @@
       <div class="fld"><label for="nm">Nom de l’équipe *</label><input type="text" id="nm" maxlength="40" autocomplete="off" placeholder="🔎 Chercher mon club ou saisir un nom"></div>
       <div class="fld"><label>Club (facultatif)</label><input type="text" id="cl" maxlength="40" autocomplete="off"></div>
       <div class="fld"><label>Logo (facultatif)</label><div class="clprev" id="lgp"></div>${x.regAuto ? '' : CLUBS.logoBox('', '')}</div>
+      <div class="fld"><label for="lv">Niveau (facultatif)</label><input type="text" id="lv" maxlength="20" autocomplete="off" list="lvl" placeholder="D1, R2, Débutant…"><datalist id="lvl">${[...new Set((x.levels || []).concat(TP.LEVELS))].map((v) => `<option value="${esc(v)}">`).join('')}</datalist></div>
       <div class="fld"><label>Capitaine</label><input type="text" id="cp" maxlength="40"></div>
       <div class="fld"><label>Téléphone ou e‑mail (visible uniquement par l’organisateur)</label><input type="text" id="ct" maxlength="60"></div>
       ${x.regPlayers ? '<div class="fld"><label>Joueurs * (un par ligne : « 10 Nom »)</label><textarea id="pl" rows="6" placeholder="10 Martin\n7 Durand"></textarea></div>' : '<div class="fld"><label>Joueurs (facultatif, un par ligne : « 10 Nom »)</label><textarea id="pl" rows="4"></textarea></div>'}
@@ -35,7 +36,7 @@
     if (e.target.id === 'again') { done = null; logo = ''; libLogo = ''; return render(); }
     if (e.target.id !== 'go') return;
     const g = (i) => document.getElementById(i).value;
-    const r = await fetch(`/api/t/${ID}/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: g('nm'), club: g('cl'), captain: g('cp'), contact: g('ct'), players: g('pl'), logo }) });
+    const r = await fetch(`/api/t/${ID}/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: g('nm'), club: g('cl'), captain: g('cp'), contact: g('ct'), players: g('pl'), level: g('lv'), logo }) });
     const j = await r.json();
     if (!r.ok) return document.getElementById('er').innerHTML = `<div class="msg err" style="margin-bottom:.6rem">${esc(j.error || 'Erreur')}</div>`;
     done = j.status; render();

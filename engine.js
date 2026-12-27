@@ -69,7 +69,7 @@
       ptsPerGoal: 0, bonusBigWin: 0, bigWinMargin: 3, bonusScore: 0, bonusScoreMin: 4, bonusCleanSheet: 0, bonusNarrowLoss: 0, narrowLossMargin: 1,
       tiebreakers: ['h2hPts', 'diff', 'gf', 'wins'], fpYellow: 1, fpRed: 3, liveStandings: true,
       // Poules
-      nbGroups: 2, groupLegs: 1, groupMode: 'random', clubSplit: true, groupNames: 'letters', qualPerGroup: 2, wildcards: 0,
+      nbGroups: 2, groupLegs: 1, groupMode: 'random', levels: [], clubSplit: true, groupNames: 'letters', qualPerGroup: 2, wildcards: 0,
       // Phase finale
       koEnabled: true, koSeeding: 'seeded', koLegs: 1, finalLegs: 1, placement: 'third', awayGoals: false, koPens: true, koType: 'single', gfReset: true,
       // Suisse
@@ -151,6 +151,7 @@
     if (extra) {
       if (extra.club) t.club = String(extra.club).trim().slice(0, 40);
       if (extra.seed > 0) t.seed = Math.min(99, extra.seed | 0);
+      if (extra.level) TP.setLevel(state, t, extra.level);
       if (extra.logo && TP.safeLogo(extra.logo)) t.logo = extra.logo;
       if (extra.short) t.short = String(extra.short).slice(0, 4);
     }
@@ -175,7 +176,18 @@
   // Code court à partir du mot qui distingue le club (« RC Lens » → LEN)
   TP.clubShort = (nom) => { const w = String(nom || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^A-Za-z0-9]+/).filter((x) => x.length > 2 && !/^(les|des|sur|sous|club|foot|football|futsal|stade|olympique|sporting|union|sportive?|association|entente|racing|groupement|jeunes|saint|sainte|asc|asl|usc|csl|aspt?t)$/i.test(x)); return (w[0] || String(nom || '')).slice(0, 3).toUpperCase(); };
   // « Niveau » : un nombre (1 = le plus fort) ou une lettre (A = le plus fort, B, C…)
-  TP.parseLevel = (v) => { v = String(v == null ? '' : v).trim(); if (!v) return 0; if (/^\d{1,2}$/.test(v)) return +v; const m = /^(?:niveau\s*)?([A-Za-z])$/.exec(v); return m ? m[1].toUpperCase().charCodeAt(0) - 64 : 0; };
+  TP.parseLevel = (v) => { v = String(v == null ? '' : v).trim(); if (!v) return 0; if (/^\d{1,2}$/.test(v)) return +v; const m = /^(?:niveau\s*)?([A-Za-z])$/.exec(v); if (m) return m[1].toUpperCase().charCodeAt(0) - 64;
+    const k = TP.clubNorm(v), d = /^(ligue|l|national|nationale|nat|n|regional|regionale|reg|r|departemental|departementale|dep|district|division|d)([1-9])$/.exec(k);
+    if (d) return ({ l: 10, n: 13, r: 20, d: 30 })[d[1][0]] + +d[2];
+    const w = TP.LEVEL_WORDS.findIndex((l) => l.some((x) => k === x || k === x + 's' || k === x + 'e' || k === x + 'es')); return w < 0 ? 0 : 50 + w; };
+  // du plus fort au plus faible
+  TP.LEVEL_WORDS = [['elite', 'expert', 'pro'], ['confirme', 'avance', 'fort'], ['intermediaire', 'moyen'], ['debrouille'], ['debutant', 'faible'], ['loisir', 'decouverte']];
+  TP.LEVELS = ['N1', 'N2', 'R1', 'R2', 'R3', 'D1', 'D2', 'D3', 'D4', 'D5', 'Expert', 'Confirmé', 'Intermédiaire', 'Débrouillé', 'Débutant', 'Loisir'];
+  // Rang d'un niveau : d'abord l'ordre choisi par l'organisateur (settings.levels), sinon l'ordre habituel. 0 = niveau inconnu.
+  TP.levelRank = (state, v) => { const l = ((state.settings && state.settings.levels) || []).map(TP.clubNorm), i = l.indexOf(TP.clubNorm(v)); if (v && i >= 0) return i + 1; const n = TP.parseLevel(v); return n ? Math.min(99, l.length + n) : 0; };
+  // Écrit le niveau d'une équipe : le texte saisi est gardé (level), le rang (seed) sert au tirage
+  TP.setLevel = (state, t, v) => { v = String(v == null ? '' : v).replace(/[<>]/g, '').trim().slice(0, 20); if (/^[a-z]\s*\d$/i.test(v)) v = v.replace(/\s/g, '').toUpperCase(); t.level = /^\d{1,2}$/.test(v) ? '' : v; t.seed = t.level ? TP.levelRank(state, v) : +v || 0; return !v || t.seed > 0; };
+  TP.levelText = (t) => (t && (t.level || (t.seed > 0 ? String(t.seed) : ''))) || '';
   // Devine le club d'après le nom (« FC Lyon 1 » et « FC Lyon 2 » → « FC Lyon ») ; ne remplit que si au moins 2 équipes ont le même résultat.
   TP.guessClubs = (state) => {
     const base = (n) => String(n).replace(/\s*\(.*?\)\s*$/, '').replace(/(?:[\s\-_/]+(?:\d{1,2}|[A-Da-d]|I{1,3}|IV|U\d{1,2}|[ée]quipe\s*\d+|n°\s*\d+))+\s*$/i, '').trim();
@@ -209,7 +221,7 @@
       const c = cut(l, sep), g = (i) => (i >= 0 && i < c.length ? c[i] : '');
       const name = g(cols.name).replace(/^\d+\s*[.)\-–]\s+/, '').slice(0, 40); if (!name || seen.has(name.toLowerCase())) return; seen.add(name.toLowerCase());
       const o = { name }; const club = g(cols.club).slice(0, 40); if (club) o.club = club;
-      const lv = TP.parseLevel(g(cols.level)); if (lv) o.seed = lv;
+      const lt = g(cols.level), lv = TP.parseLevel(lt); if (lv) o.seed = lv; if (lt && !/^\d{1,2}$/.test(lt)) o.level = lt;
       const lg = g(cols.logo); if (lg && /^https:\/\/\S+$/.test(lg) && TP.safeLogo(lg)) o.logo = lg;
       out.push(o);
     });

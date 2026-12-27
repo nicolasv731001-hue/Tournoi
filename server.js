@@ -889,9 +889,9 @@ async function subApi(req, res, u, t, name, arg) {
     const club = clean(b.club, 40);
     const players = clean(b.players, 1500).length ? String(b.players).slice(0, 1500) : '';
     if (x.regPlayers && TP.parsePlayers(players).length < 1) return json(res, { error: 'Indiquez au moins un joueur.' }, 400);
-    if (x.regAuto) { commit(t, (next) => { const tm = TP.addTeam(next, nm, { club, logo: clubLogo(nm, club) }); if (tm) tm.players = TP.parsePlayers(players); }); return json(res, { ok: true, status: 'accepted' }); }
+    if (x.regAuto) { commit(t, (next) => { const tm = TP.addTeam(next, nm, { club, level: clean(b.level, 20), logo: clubLogo(nm, club) }); if (tm) tm.players = TP.parsePlayers(players); }); return json(res, { ok: true, status: 'accepted' }); }
     if (t.inbox.length >= 100) return json(res, { error: 'Trop de demandes en attente.' }, 400);
-    t.inbox.push({ id: 'reg_' + crypto.randomBytes(4).toString('hex'), ts: now, name: nm, club, captain: clean(b.captain, 40), contact: clean(b.contact, 60), players, logo: clubLogoOk(b.logo) || clubLogo(nm, club) });
+    t.inbox.push({ id: 'reg_' + crypto.randomBytes(4).toString('hex'), ts: now, name: nm, club, level: clean(b.level, 20), captain: clean(b.captain, 40), contact: clean(b.contact, 60), players, logo: clubLogoOk(b.logo) || clubLogo(nm, club) });
     save(t); notifyInbox(t);
     return json(res, { ok: true, status: 'pending' });
   }
@@ -948,7 +948,7 @@ async function subApi(req, res, u, t, name, arg) {
         if (b.action === 'accept') {
           if (S.phase !== 'setup') return json(res, { error: 'Le tournoi est déjà lancé.' }, 400);
           let ok = false;
-          commit(t, (next) => { const nm = clean(b.name, 40) || it.name; const tm = TP.addTeam(next, nm, { club: it.club, logo: it.logo }); if (tm) { tm.players = TP.parsePlayers(it.players); ok = true; } });
+          commit(t, (next) => { const nm = clean(b.name, 40) || it.name; const tm = TP.addTeam(next, nm, { club: it.club, level: it.level, logo: it.logo }); if (tm) { tm.players = TP.parsePlayers(it.players); ok = true; } });
           if (!ok) return json(res, { error: 'Nom déjà utilisé.' }, 400);
         }
         t.inbox.splice(i, 1);

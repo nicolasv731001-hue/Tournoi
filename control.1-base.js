@@ -162,6 +162,8 @@
       if (v === 'ko') s.settings.koEnabled = true;
     },
     fields(s) { if (!s.settings.fields.length) s.settings.fields = ['Terrain 1']; },
+    level(s, v, c) { const t = s.teams[+c.path.split('.')[1]]; if (t && !TP.setLevel(s, t, v)) UI.toast(`Niveau « ${t.level} » gardé, mais je ne sais pas où le classer : ajoutez-le dans « Ordre des niveaux » pour qu’il compte dans le tirage`, 'warn', 7000); },
+    levels(s) { s.teams.forEach((t) => { if (t.level) t.seed = TP.levelRank(s, t.level); }); },
     upper(s, v, c) { setPath(s, c.path, String(v).toUpperCase().slice(0, 4)); },
     tname(s, v, c) {
       const i = +c.path.split('.')[1];

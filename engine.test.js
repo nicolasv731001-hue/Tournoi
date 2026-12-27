@@ -506,6 +506,16 @@ ok('import : tableau Équipe;Club;Niveau;Logo, en-têtes, niveaux en lettres, cl
   TP.guessClubs(S); assert.strictEqual(S.teams[0].club, 'FC Lyon'); assert.strictEqual(S.teams[2].club, 'US Nice'); assert.ok(!S.teams[4].club);
 });
 
+ok('niveaux en texte : D1, R2, Débutant…, ordre personnalisé, tirage par niveau, import', () => {
+  const S = TP.newState({ name: 'T', sport: 'futsal', format: 'groups' }); S.settings.nbGroups = 2; S.settings.groupMode = 'seeded'; S.settings.koEnabled = false;
+  const r = ['N1', 'R1', 'r 2', 'Régional 3', 'D1', 'Départemental 4'].map((v) => TP.levelRank(S, v)); assert.ok(r.every((v, i) => v > 0 && (!i || v > r[i - 1])), String(r));
+  const w = ['Expert', 'Confirmée', 'Débrouillés', 'débutant', 'Loisir'].map((v) => TP.levelRank(S, v)); assert.ok(w.every((v, i) => v > 0 && (!i || v > w[i - 1])), String(w));
+  ['R1', 'D2', 'd1', 'R1'].forEach((v, i) => TP.addTeam(S, 'E' + i, { level: v })); assert.strictEqual(S.teams[2].level, 'D1');
+  TP.drawGroups(S).groups.forEach((g) => assert.strictEqual(g.filter((id) => TP.team(S, id).level === 'R1').length, 1, 'un R1 par poule'));
+  assert.strictEqual(TP.setLevel(S, S.teams[0], 'Champions'), false); assert.strictEqual(S.teams[0].level, 'Champions'); S.settings.levels = ['Champions', 'Débutant']; assert.strictEqual(TP.levelRank(S, 'champions'), 1); assert.ok(TP.levelRank(S, 'R1') > 2);
+  TP.setLevel(S, S.teams[0], '3'); assert.strictEqual(S.teams[0].seed, 3); assert.strictEqual(TP.levelText(S.teams[0]), '3'); TP.setLevel(S, S.teams[0], ''); assert.strictEqual(S.teams[0].seed, 0);
+  const l = TP.parseTeamTable('Équipe;Club;Niveau\nLions;;Débrouillé\nTigres;;R1'); assert.strictEqual(l[0].level, 'Débrouillé'); assert.ok(l[1].seed < l[0].seed);
+});
 ok('bibliothèque : club retrouvé malgré accents, points et numéro d’équipe, homonymes ignorés', () => {
   const l = [{ nom: 'RC Lens' }, { nom: 'Cœur de Savoie Football' }, { nom: 'Grenoble Foot 38' }, { nom: 'AS Test', dep: '01' }, { nom: 'A.S. Test', dep: '38' }];
   assert.strictEqual(TP.clubFind(l, 'r.c. lens 2').nom, 'RC Lens'); assert.strictEqual(TP.clubFind(l, 'coeur de savoie football').nom, l[1].nom); assert.strictEqual(TP.clubFind(l, 'Grenoble Foot 38').nom, 'Grenoble Foot 38');

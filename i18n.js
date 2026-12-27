@@ -20,6 +20,7 @@
       'Personnel — ne pas diffuser': 'Staff only — do not share', 'Rechercher une équipe…': 'Search for a team…', 'Code du tournoi (ex : k7m2qa)': 'Tournament code (e.g. k7m2qa)', 'Choisissez un pseudo': 'Choose a nickname', 'Retour': 'Back', 'Chargement…': 'Loading…', 'Connexion…': 'Connecting…', 'Événement introuvable.': 'Event not found.', 'Tournoi introuvable': 'Tournament not found',
       'Mon événement': 'My event', 'Matchs': 'Matches', 'Match': 'Match', 'Journée': 'Round', 'Tour': 'Round', 'Buts': 'Goals', 'Cartons': 'Cards', 'Fair-play': 'Fair play', 'Aucun conflit': 'No conflicts', 'Réglages communs': 'Shared settings',
       /* bibliothèque de clubs */
+      "Niveau (facultatif)": "Level (optional)",
       "🔎 Chercher mon club ou saisir un nom": "🔎 Search my club or type a name",
       "Logo (facultatif)": "Logo (optional)",
       "Pas encore de logo": "No logo yet",
@@ -141,6 +142,7 @@
       'Personnel — ne pas diffuser': 'Solo personal — no difundir', 'Rechercher une équipe…': 'Buscar un equipo…', 'Code du tournoi (ex : k7m2qa)': 'Código del torneo (ej.: k7m2qa)', 'Choisissez un pseudo': 'Elige un apodo', 'Retour': 'Volver', 'Chargement…': 'Cargando…', 'Connexion…': 'Conectando…', 'Événement introuvable.': 'Evento no encontrado.', 'Tournoi introuvable': 'Torneo no encontrado',
       'Mon événement': 'Mi evento', 'Matchs': 'Partidos', 'Match': 'Partido', 'Journée': 'Jornada', 'Tour': 'Ronda', 'Buts': 'Goles', 'Cartons': 'Tarjetas', 'Fair-play': 'Juego limpio', 'Aucun conflit': 'Sin conflictos', 'Réglages communs': 'Ajustes comunes',
       /* bibliothèque de clubs */
+      "Niveau (facultatif)": "Nivel (opcional)",
       "🔎 Chercher mon club ou saisir un nom": "🔎 Buscar mi club o escribir un nombre",
       "Logo (facultatif)": "Logo (opcional)",
       "Pas encore de logo": "Todavía sin logo",
