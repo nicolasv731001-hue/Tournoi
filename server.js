@@ -34,7 +34,7 @@ const BK = { repo: process.env.BACKUP_GITHUB_REPO || '', token: process.env.BACK
   dir: (process.env.BACKUP_DIR || 'sauvegardes').replace(/^\/+|\/+$/g, ''), api: process.env.BACKUP_API || 'https://api.github.com',
   every: Math.max(1, +process.env.BACKUP_EVERY_MIN || 5), minGap: Math.max(5, +process.env.BACKUP_MIN_SEC || 20) * 1000, lastRun: 0, last: 0, err: '', sent: 0, sha: new Map(), hash: new Map(), dirty: new Set(), del: new Set(), priv: null, privAt: 0, busy: false };
 BK.on = !!(BK.repo && BK.token && /^[\w.-]+\/[\w.-]+$/.test(BK.repo));
-const BK_FILE = /^(tournoi|evenement)_[A-Za-z0-9]+\.json$|^vapid\.json$/;
+const BK_FILE = /^(tournoi|evenement)_[A-Za-z0-9]+\.json$|^(vapid|clubs_perso)\.json$/;
 function ghReq(method, urlPath, body, raw) {
   return new Promise((resolve, reject) => {
     const u = new URL(BK.api.replace(/\/+$/, '') + urlPath), lib = u.protocol === 'http:' ? http : require('https');
@@ -104,7 +104,7 @@ function bkRestoreMain() {
     if (l.s !== 200) { console.log('Restauration GitHub : rien à restaurer (' + l.s + ')'); return; }
     let n = 0;
     for (const x of JSON.parse(l.b.toString('utf8'))) {
-      if (x.type !== 'file' || !/^(tournoi|evenement)_[A-Za-z0-9]+\.json$|^vapid\.json$/.test(x.name)) continue;
+      if (x.type !== 'file' || !/^(tournoi|evenement)_[A-Za-z0-9]+\.json$|^(vapid|clubs_perso)\.json$/.test(x.name)) continue;
       const f = path.join(dd, x.name); if (fs.existsSync(f)) continue;
       const g = await get('/repos/' + repo + '/contents/' + dir + '/' + x.name + '?ref=' + encodeURIComponent(br), true);
       if (g.s === 200) { fs.writeFileSync(f, g.b); n++; }
@@ -360,10 +360,50 @@ async function eventApi(req, res, u) {
   return json(res, { error: 'introuvable' }, 404);
 }
 
+/* ---------- Bibliothèque de clubs ----------
+   clubs.js : liste livrée avec l'appli (lecture seule). clubs_perso.json : clubs et logos ajoutés par les animateurs, communs à tous les tournois, sauvegardés avec eux. */
+const CLUBS_FILE = path.join(DATA_DIR, 'clubs_perso.json'), CLUBS_MAX = 15000, CLUBS_BYTES = 12e6, CLUB_LOGO_MAX = 30000;
+const CLUBS = new Map(); let clubsSize = 0, clubsAll = null;
+try { JSON.parse(fs.readFileSync(CLUBS_FILE, 'utf8')).forEach((c) => { if (c && c.id && c.nom) { CLUBS.set(c.id, c); clubsSize += JSON.stringify(c).length; } }); } catch (e) { /* aucun ajout */ }
+const CLUBS_BASE = (() => { try { const s = ASSETS ? ASSETS['clubs.js'] : fs.readFileSync(path.join(PUB, 'clubs.js'), 'utf8'), i = s.indexOf('['  , s.indexOf('CLUBS_BASE =')); return JSON.parse(s.slice(i, s.lastIndexOf(']') + 1)).map((r) => ({ nom: r[0], dep: r[1], logo: r[4] || '' })); } catch (e) { console.warn('Bibliothèque de clubs illisible :', e.message); return []; } })();
+const clubKeyOf = (c) => TP.clubNorm(c.nom) + '|' + TP.clubNorm(c.dep);
+const clubLogoOk = (v) => (typeof v === 'string' && v.length <= CLUB_LOGO_MAX && /^data:/.test(v) ? TP.safeLogo(v) : '');
+function clubLogo(name, club) {
+  if (!clubsAll) { const m = new Map(CLUBS_BASE.map((c) => [clubKeyOf(c), c])); CLUBS.forEach((c) => { const o = m.get(clubKeyOf(c)); m.set(clubKeyOf(c), { nom: c.nom, dep: c.dep, logo: c.logo || (o && o.logo) || '' }); }); clubsAll = [...m.values()]; }
+  const c = TP.clubFind(clubsAll, name, club); return c ? c.logo : '';
+}
+function saveClubs() { clubsAll = null; try { fs.writeFileSync(CLUBS_FILE + '.tmp', JSON.stringify([...CLUBS.values()])); fs.renameSync(CLUBS_FILE + '.tmp', CLUBS_FILE); bkMark('clubs_perso.json'); return true; } catch (e) { console.warn('Bibliothèque de clubs non enregistrée :', e.message); return false; } }
+async function clubsApi(req, res, u) {
+  const p = u.pathname, lg = /^\/api\/clubs\/logo\/([a-f0-9]{12})$/.exec(p);
+  if (lg && req.method === 'GET') {
+    const c = CLUBS.get(lg[1]), m = c && /^data:(image\/(?:png|jpeg|webp));base64,(.+)$/.exec(c.logo || ''); if (!m) { res.writeHead(404); return res.end(); }
+    const b = Buffer.from(m[2], 'base64'); res.writeHead(200, { 'Content-Type': m[1], 'Content-Length': b.length, 'Cache-Control': 'public, max-age=604800' }); return res.end(b);
+  }
+  if (p === '/api/clubs' && req.method === 'GET') return json(res, { clubs: [...CLUBS.values()].map((c) => ({ id: c.id, nom: c.nom, dep: c.dep, niv: c.niv, ville: c.ville, l: c.logo ? c.ts : 0 })) });
+  if (req.method !== 'POST' || (p !== '/api/clubs' && p !== '/api/clubs/del')) return json(res, { error: 'introuvable' }, 404);
+  if (!canCreate(req)) return json(res, { error: 'Réservé aux animateurs.' }, 403);
+  const b = await readBody(req);
+  if (p === '/api/clubs/del') { const c = CLUBS.get(String(b.id)); if (!c) return json(res, { error: 'introuvable' }, 404); clubsSize -= JSON.stringify(c).length; CLUBS.delete(c.id); return json(res, { ok: saveClubs() }); }
+  let n = 0, bad = 0, full = false;
+  for (const x of (Array.isArray(b.clubs) ? b.clubs : []).slice(0, 2000)) {
+    const nom = clean(x && x.nom, 60), dep = clean(x && x.dep, 40); if (nom.length < 2 || !TP.clubNorm(nom)) { bad++; continue; }
+    const id = crypto.createHash('sha1').update(clubKeyOf({ nom, dep })).digest('hex').slice(0, 12), old = CLUBS.get(id);
+    const c = { id, nom, dep, niv: clean(x.niv, 40) || (old && old.niv) || '', ville: clean(x.ville, 40) || (old && old.ville) || '', logo: clubLogoOk(x.logo) || (old && old.logo) || '', ts: Date.now() };
+    if (x.logo && !clubLogoOk(x.logo)) bad++;
+    const d = JSON.stringify(c).length - (old ? JSON.stringify(old).length : 0);
+    if ((!old && CLUBS.size >= CLUBS_MAX) || clubsSize + d > CLUBS_BYTES) { full = true; break; }
+    CLUBS.set(id, c); clubsSize += d; n++;
+  }
+  if (n && !saveClubs()) return json(res, { error: 'Enregistrement impossible sur le serveur.' }, 500);
+  if (full) return json(res, { error: 'La bibliothèque est pleine.', saved: n }, 413);
+  return json(res, { ok: true, saved: n, refused: bad });
+}
+
 /* ---------- API ---------- */
 async function api(req, res, u) {
   const p = u.pathname, method = req.method;
   if (p === '/api/event' || p.startsWith('/api/event/')) return eventApi(req, res, u);
+  if (p === '/api/clubs' || p.startsWith('/api/clubs/')) return clubsApi(req, res, u);
   if (p === '/api/health') return json(res, { ok: true, tournaments: T.size, up: Math.round(process.uptime()) });
   if (p === '/api/orga/keepalive' && method === 'POST') { if (!orgaSession(req)) return json(res, { error: 'Connectez-vous d’abord.' }, 401); await kaTick(true); return json(res, { url: KA.url, last: KA.last, count: KA.count, err: KA.err || (KA.url ? '' : 'Adresse publique inconnue (variable RENDER_EXTERNAL_URL ou KEEPALIVE_URL).') }); }
   if (p === '/api/push/key') return json(res, { key: VAPID.pub });
@@ -846,11 +886,12 @@ async function subApi(req, res, u, t, name, arg) {
     const exists = (n) => S.teams.some((q) => q.name.toLowerCase() === n.toLowerCase()) || t.inbox.some((q) => q.name.toLowerCase() === n.toLowerCase());
     if (exists(nm)) return json(res, { error: 'Ce nom d’équipe existe déjà.' }, 400);
     if (x.maxTeams > 0 && S.teams.length + (x.regAuto ? 0 : t.inbox.length) >= x.maxTeams) return json(res, { error: 'Le tournoi est complet.' }, 400);
+    const club = clean(b.club, 40);
     const players = clean(b.players, 1500).length ? String(b.players).slice(0, 1500) : '';
     if (x.regPlayers && TP.parsePlayers(players).length < 1) return json(res, { error: 'Indiquez au moins un joueur.' }, 400);
-    if (x.regAuto) { commit(t, (next) => { const tm = TP.addTeam(next, nm); if (tm) tm.players = TP.parsePlayers(players); }); return json(res, { ok: true, status: 'accepted' }); }
+    if (x.regAuto) { commit(t, (next) => { const tm = TP.addTeam(next, nm, { club, logo: clubLogo(nm, club) }); if (tm) tm.players = TP.parsePlayers(players); }); return json(res, { ok: true, status: 'accepted' }); }
     if (t.inbox.length >= 100) return json(res, { error: 'Trop de demandes en attente.' }, 400);
-    t.inbox.push({ id: 'reg_' + crypto.randomBytes(4).toString('hex'), ts: now, name: nm, captain: clean(b.captain, 40), contact: clean(b.contact, 60), players });
+    t.inbox.push({ id: 'reg_' + crypto.randomBytes(4).toString('hex'), ts: now, name: nm, club, captain: clean(b.captain, 40), contact: clean(b.contact, 60), players, logo: clubLogoOk(b.logo) || clubLogo(nm, club) });
     save(t); notifyInbox(t);
     return json(res, { ok: true, status: 'pending' });
   }
@@ -907,7 +948,7 @@ async function subApi(req, res, u, t, name, arg) {
         if (b.action === 'accept') {
           if (S.phase !== 'setup') return json(res, { error: 'Le tournoi est déjà lancé.' }, 400);
           let ok = false;
-          commit(t, (next) => { const nm = clean(b.name, 40) || it.name; const tm = TP.addTeam(next, nm); if (tm) { tm.players = TP.parsePlayers(it.players); ok = true; } });
+          commit(t, (next) => { const nm = clean(b.name, 40) || it.name; const tm = TP.addTeam(next, nm, { club: it.club, logo: it.logo }); if (tm) { tm.players = TP.parsePlayers(it.players); ok = true; } });
           if (!ok) return json(res, { error: 'Nom déjà utilisé.' }, 400);
         }
         t.inbox.splice(i, 1);

@@ -473,4 +473,44 @@ ok('prévision de fin : pas de retard absurde hors du jour du programme', () => 
   assert.ok(f && f.delay === 20 && f.end > 9 * 60 + 20);
 });
 
+ok('poules : tirage au sort sans deux équipes du même club', () => {
+  for (let k = 0; k < 40; k++) {
+    const S = TP.newState({ name: 'T', sport: 'futsal', format: 'groups' }); S.settings.nbGroups = 4;
+    ['A','B','C','D'].forEach((c) => { for (let i = 1; i <= 3; i++) { const t = TP.addTeam(S, 'Club ' + c + ' ' + i); t.club = 'Club ' + c; } });
+    const r = TP.drawGroups(S); assert.strictEqual(r.conflicts, 0); assert.strictEqual(r.groups.flat().length, 12);
+    assert.ok(r.groups.every((g) => g.length === 3));
+  }
+});
+ok('poules : par niveau (serpent) et clubs séparés à niveau égal', () => {
+  const S = TP.newState({ name: 'T', sport: 'futsal', format: 'groups' }); S.settings.nbGroups = 4; S.settings.groupMode = 'seeded';
+  for (let i = 1; i <= 16; i++) { const t = TP.addTeam(S, 'E' + i); t.seed = Math.ceil(i / 4); t.club = 'C' + ((i - 1) % 4); }
+  const r = TP.drawGroups(S);
+  r.groups.forEach((g) => { const lv = g.map((id) => TP.team(S, id).seed).sort(); assert.deepStrictEqual(lv, [1, 2, 3, 4]); });
+  assert.strictEqual(r.conflicts, 0);
+});
+ok('poules : mode manuel respecté et conflits de clubs signalés', () => {
+  const S = TP.newState({ name: 'T', sport: 'futsal', format: 'groups' }); S.settings.nbGroups = 2; S.settings.groupMode = 'manual';
+  const a = TP.addTeam(S, 'X1'), b = TP.addTeam(S, 'X2'), c = TP.addTeam(S, 'Y1'), d = TP.addTeam(S, 'Y2');
+  a.club = b.club = 'X'; a.group = 0; b.group = 0; c.group = 1; d.group = 1;
+  const r = TP.drawGroups(S); assert.deepStrictEqual(r.groups, [[a.id, b.id], [c.id, d.id]]);
+  const cf = TP.clubConflicts(S); assert.strictEqual(cf.length, 1); assert.strictEqual(cf[0].club, 'X');
+});
+ok('import : tableau Équipe;Club;Niveau;Logo, en-têtes, niveaux en lettres, clubs devinés', () => {
+  const l = TP.parseTeamTable('Équipe;Club;Niveau;Logo\nFC Lyon 1;FC Lyon;A;https://x.fr/a.png\nFC Lyon 2;FC Lyon;2;javascript:alert(1)\n"Paris";PSG;;');
+  assert.strictEqual(l.length, 3); assert.strictEqual(l[0].seed, 1); assert.strictEqual(l[0].logo, 'https://x.fr/a.png');
+  assert.strictEqual(l[1].seed, 2); assert.ok(!l[1].logo); assert.strictEqual(l[2].club, 'PSG');
+  assert.deepStrictEqual(TP.parseTeamTable('Lions\nTigres, Ours').map((x) => x.name), ['Lions', 'Tigres', 'Ours']);
+  const S = TP.newState({ name: 'T', sport: 'futsal', format: 'groups' });
+  TP.addTeam(S, 'FC Lyon 1', l[0]); TP.addTeam(S, 'FC Lyon 2'); TP.addTeam(S, 'US Nice A'); TP.addTeam(S, 'US Nice B'); TP.addTeam(S, 'Solo');
+  assert.strictEqual(S.teams[0].logo, 'https://x.fr/a.png'); S.teams[0].club = '';
+  TP.guessClubs(S); assert.strictEqual(S.teams[0].club, 'FC Lyon'); assert.strictEqual(S.teams[2].club, 'US Nice'); assert.ok(!S.teams[4].club);
+});
+
+ok('bibliothèque : club retrouvé malgré accents, points et numéro d’équipe, homonymes ignorés', () => {
+  const l = [{ nom: 'RC Lens' }, { nom: 'Cœur de Savoie Football' }, { nom: 'Grenoble Foot 38' }, { nom: 'AS Test', dep: '01' }, { nom: 'A.S. Test', dep: '38' }];
+  assert.strictEqual(TP.clubFind(l, 'r.c. lens 2').nom, 'RC Lens'); assert.strictEqual(TP.clubFind(l, 'coeur de savoie football').nom, l[1].nom); assert.strictEqual(TP.clubFind(l, 'Grenoble Foot 38').nom, 'Grenoble Foot 38');
+  assert.strictEqual(TP.clubFind(l, 'Les Lions', 'RC Lens').nom, 'RC Lens'); assert.strictEqual(TP.clubFind(l, 'AS Test'), null); assert.strictEqual(TP.clubFind(l, ''), null);
+  assert.strictEqual(TP.clubShort('RC Lens'), 'LEN'); assert.strictEqual(TP.clubShort('Évian'), 'EVI');
+});
+
 console.log(`\n${n} tests OK`);

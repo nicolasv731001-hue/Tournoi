@@ -152,6 +152,24 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const r = await call('POST', '/api/orga/backup', { cookie }); assert.strictEqual(r.j.success, true, JSON.stringify(r.j.steps));
     assert.ok(gh.files.has('sauvegardes/_test-connexion.txt')); assert.ok([...gh.files.keys()].some((k) => /tournoi_.*\.json$/.test(k)));
   });
+  await test('bibliothèque de clubs : ajout réservé aux animateurs, logo servi, valeurs dangereuses refusées, envoi vers GitHub', async () => {
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    assert.strictEqual((await call('POST', '/api/clubs', { body: { clubs: [{ nom: 'Pirate' }] } })).s, 403);
+    assert.strictEqual((await call('POST', '/api/clubs', { cookie, body: { clubs: [{ nom: 'FC Zèbre <b>', dep: 'Isère', logo: png }, { nom: 'US Méchant', logo: 'data:image/svg+xml;base64,AAAA' }, { nom: 'x' }] } })).j.saved, 2);
+    const l = (await call('GET', '/api/clubs')).j.clubs, z = l.find((c) => /Zèbre/.test(c.nom)); assert.strictEqual(z.nom, 'FC Zèbre b'); assert.ok(z.l > 0); assert.strictEqual(l.find((c) => c.nom === 'US Méchant').l, 0);
+    const g = await fetch(B + '/api/clubs/logo/' + z.id); assert.strictEqual(g.status, 200); assert.strictEqual(g.headers.get('content-type'), 'image/png');
+    assert.strictEqual((await fetch(B + '/clubs_perso.json')).status, 404);
+    await call('POST', '/api/orga/backup', { cookie }); await wait(300); assert.ok([...gh.files.keys()].some((k) => /clubs_perso\.json$/.test(k)), 'sauvegardé sur GitHub');
+  });
+  await test('inscription : logo de la bibliothèque ou logo collé, visible avant validation', async () => {
+    const st = TP.newState({ name: 'Inscr', sport: 'futsal', format: 'groups' }); st.settings.regOpen = true; st.settings.regAuto = false;
+    const c = (await call('POST', '/api/create', { cookie, body: { state: st } })).j;
+    assert.strictEqual((await call('POST', `/api/t/${c.id}/register`, { body: { name: 'RC Lens 2', club: 'RC Lens' } })).s, 200);
+    await call('POST', `/api/t/${c.id}/register`, { body: { name: 'Mauvais', logo: 'https://exemple.fr/espion.png' } });
+    const it = (await call('GET', `/api/t/${c.id}/inbox`, { token: c.token })).j.items; assert.ok(/^data:image\/webp/.test(it.find((x) => x.name === 'RC Lens 2').logo)); assert.strictEqual(it.find((x) => x.name === 'Mauvais').logo, '');
+    await call('POST', `/api/t/${c.id}/inbox/${it.find((x) => x.name === 'RC Lens 2').id}`, { token: c.token, body: { action: 'accept' } });
+    const t = (await call('GET', '/api/t/' + c.id)).j.state.teams[0]; assert.strictEqual(t.club, 'RC Lens'); assert.ok(/^data:/.test(t.logo));
+  });
   await test('sauvegarde : refus si le dépôt est public', async () => { gh.mode = 'public'; const r = await call('POST', '/api/orga/backup', { cookie }); gh.mode = 'ok'; assert.strictEqual(r.j.success, false); assert.ok(r.j.steps.some((s) => !s.ok && /public/i.test(s.d))); });
   await test('sauvegarde : l’état n’est pas accessible sans session organisateur', async () => { assert.strictEqual((await call('GET', '/api/orga/backup')).s, 401); });
   await test('sauvegarde automatique après une modification (groupée)', async () => {

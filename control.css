@@ -42,7 +42,12 @@ h2.sec small { font-family: var(--fb); font-size: .85rem; font-weight: 500; }
 .nx .vs { display: flex; gap: .5em; align-items: center; flex-wrap: wrap; }
 
 /* équipes */
-.trow { display: grid; grid-template-columns: 2.6em 1fr 4.5em 4.5em 4.5em 2.4em; gap: .5em; align-items: center; padding: .35em 0; border-bottom: 1px solid #ffffff0d; }
+.trow { display: grid; grid-template-columns: 5.2em 1fr 8em 4.5em 4.5em 5.5em 2.4em; gap: .5em; align-items: center; padding: .35em 0; border-bottom: 1px solid #ffffff0d; }
+/* logo + couleur en début de ligne d'équipe */
+.tcl { display: flex; align-items: center; gap: .3em; }
+.lgb { width: 2.4em; height: 2.4em; padding: 2px; border: 1px dashed var(--line); border-radius: 8px; background: #ffffff10; cursor: pointer; display: grid; place-items: center; }
+.lgb:hover, .lgb:focus-visible { border-color: var(--acc); }
+.lgb img { width: 100%; height: 100%; object-fit: contain; }
 .trow.h { font-size: .72rem; text-transform: uppercase; color: var(--mut); font-weight: 700; border-bottom: 1px solid var(--line); }
 .trow input[type=text], .trow input[type=number], .trow select { padding: .4em .5em; }
 
@@ -89,7 +94,16 @@ body.printing .poster p { font-size: 1.6rem; }
   .lc-sc { font-size: 2.6rem; }
   .lc-grid { grid-template-columns: 1fr; }
   .lc-sc { justify-content: center; order: -1; }
-  .trow { grid-template-columns: 2.2em 1fr 3.8em 3.8em 2.2em; }
+  .tcl { flex-direction: column; }
+  .trow { grid-template-columns: 2.4em minmax(0, 1fr) 3.6em 2.2em; grid-auto-flow: row; }
+  .trow .tcl { grid-row: 1 / span 2; }
+  .trow > * { min-width: 0; }
+  .trow > input[data-h=tname] { grid-column: 2 / span 2; }
+  .trow > .clubc { grid-column: 2; grid-row: 2; }
+  .trow > input[type=number] { grid-column: 3; grid-row: 2; }
+  .trow > select, .trow > span:nth-last-child(2) { grid-column: 2 / span 2; }
+  .trow > .btn { grid-column: 4; grid-row: 1; padding: .32em 0; }
+  .trow.h { display: none; }
   .trow .shortc { display: none; }
   .mrow { grid-template-columns: 1fr 1fr; }
   .mrow .a { justify-self: start; text-align: left; }
@@ -103,3 +117,4 @@ body.printing .poster p { font-size: 1.6rem; }
 .pchip { width: 100%; background: var(--panel2, #1e293b); border-radius: 8px; padding: .35rem .5rem; font-size: .82rem; cursor: grab; border: 2px solid transparent; line-height: 1.25; }
 .pchip small { display: block; color: var(--mut); font-size: .7rem; } .pchip.live { border-color: #ef4444; } .pchip.done { opacity: .5; cursor: default; } .pchip.bad { border-color: #f59e0b; background: #7f1d1d66; } .pchip.sel { border-color: #3b82f6; box-shadow: 0 0 0 3px #3b82f655; }
 .ptray { display: flex; flex-wrap: wrap; gap: .4rem; } .ptray .pchip { width: auto; }
+

@@ -156,7 +156,7 @@
   }
   function tabInbox() {
     const l = inboxItems;
-    const reg = (it) => `<div class="card inb"><div><b>📝 ${esc(it.name)}</b><br><small class="mut">${esc(it.captain || '—')}${it.contact ? ' · ' + esc(it.contact) : ''}${it.players ? ' · ' + TP.parsePlayers(it.players).length + ' joueur(s)' : ''}</small></div><div class="row"><button class="btn ok" data-a="inb" data-id="${it.id}" data-act="accept">✔ Accepter</button><button class="btn bad" data-a="inb" data-id="${it.id}" data-act="reject">✕ Refuser</button></div></div>`;
+    const reg = (it) => `<div class="card inb"><div>${TP.safeLogo(it.logo) ? `<img src="${esc(TP.safeLogo(it.logo))}" alt="" style="height:2.6em;width:2.6em;object-fit:contain;float:left;margin-right:.6em">` : ''}<b>📝 ${esc(it.name)}</b><br><small class="mut">${esc(it.captain || '—')}${it.contact ? ' · ' + esc(it.contact) : ''}${it.players ? ' · ' + TP.parsePlayers(it.players).length + ' joueur(s)' : ''}</small></div><div class="row"><button class="btn ok" data-a="inb" data-id="${it.id}" data-act="accept">✔ Accepter</button><button class="btn bad" data-a="inb" data-id="${it.id}" data-act="reject">✕ Refuser</button></div></div>`;
     const sc = (it) => {
       const m = TP.match(S, it.match); if (!m) return '';
       const a = it.a ? `${it.a.sa}–${it.a.sb}` : '…', b = it.b ? `${it.b.sa}–${it.b.sb}` : '…';

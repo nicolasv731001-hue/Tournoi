@@ -69,7 +69,7 @@
       ptsPerGoal: 0, bonusBigWin: 0, bigWinMargin: 3, bonusScore: 0, bonusScoreMin: 4, bonusCleanSheet: 0, bonusNarrowLoss: 0, narrowLossMargin: 1,
       tiebreakers: ['h2hPts', 'diff', 'gf', 'wins'], fpYellow: 1, fpRed: 3, liveStandings: true,
       // Poules
-      nbGroups: 2, groupLegs: 1, groupMode: 'random', groupNames: 'letters', qualPerGroup: 2, wildcards: 0,
+      nbGroups: 2, groupLegs: 1, groupMode: 'random', clubSplit: true, groupNames: 'letters', qualPerGroup: 2, wildcards: 0,
       // Phase finale
       koEnabled: true, koSeeding: 'seeded', koLegs: 1, finalLegs: 1, placement: 'third', awayGoals: false, koPens: true, koType: 'single', gfReset: true,
       // Suisse
@@ -142,14 +142,78 @@
   };
 
   /* ============ Équipes ============ */
-  TP.addTeam = (state, name) => {
+  TP.addTeam = (state, name, extra) => {
     name = String(name || '').trim().slice(0, 40);
     if (!name) return null;
     if (state.teams.some((t) => t.name.toLowerCase() === name.toLowerCase())) return null;
     const i = state.teams.length;
     const t = { id: uid('t'), players: [], name, short: name.replace(/^(les?|la|l'|fc|as|us)\s+/i, '').slice(0, 3).toUpperCase(), color: TP.COLORS[i % TP.COLORS.length], seed: 0, group: 0 };
+    if (extra) {
+      if (extra.club) t.club = String(extra.club).trim().slice(0, 40);
+      if (extra.seed > 0) t.seed = Math.min(99, extra.seed | 0);
+      if (extra.logo && TP.safeLogo(extra.logo)) t.logo = extra.logo;
+      if (extra.short) t.short = String(extra.short).slice(0, 4);
+    }
     state.teams.push(t);
     return t;
+  };
+
+  /* ---------- Clubs, niveaux, import ---------- */
+  TP.normKey = (v) => String(v == null ? '' : v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  TP.clubKey = (t) => TP.normKey(t && t.club);
+  // Bibliothèque de clubs : comparaison sans accents, points ni tirets ; « RC Lens 2 » / « RC Lens B » → « RC Lens »
+  TP.clubNorm = (v) => TP.normKey(String(v == null ? '' : v).replace(/œ/gi, 'oe'));
+  const clubIdx = new WeakMap();
+  TP.clubFind = (list, name, club) => {
+    let ix = clubIdx.get(list);
+    if (!ix) { ix = new Map(); list.forEach((c) => { const k = TP.clubNorm(c.nom); if (k) ix.has(k) ? ix.get(k).push(c) : ix.set(k, [c]); }); clubIdx.set(list, ix); }
+    for (const v of [club, name]) for (const w of [v, String(v || '').replace(/\s+(?:[1-9]|[A-Da-d])$/, '')]) {
+      const h = ix.get(TP.clubNorm(w)); if (h && h.length === 1) return h[0]; // homonymes : on ne devine pas
+    }
+    return null;
+  };
+  // Code court à partir du mot qui distingue le club (« RC Lens » → LEN)
+  TP.clubShort = (nom) => { const w = String(nom || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^A-Za-z0-9]+/).filter((x) => x.length > 2 && !/^(les|des|sur|sous|club|foot|football|futsal|stade|olympique|sporting|union|sportive?|association|entente|racing|groupement|jeunes|saint|sainte|asc|asl|usc|csl|aspt?t)$/i.test(x)); return (w[0] || String(nom || '')).slice(0, 3).toUpperCase(); };
+  // « Niveau » : un nombre (1 = le plus fort) ou une lettre (A = le plus fort, B, C…)
+  TP.parseLevel = (v) => { v = String(v == null ? '' : v).trim(); if (!v) return 0; if (/^\d{1,2}$/.test(v)) return +v; const m = /^(?:niveau\s*)?([A-Za-z])$/.exec(v); return m ? m[1].toUpperCase().charCodeAt(0) - 64 : 0; };
+  // Devine le club d'après le nom (« FC Lyon 1 » et « FC Lyon 2 » → « FC Lyon ») ; ne remplit que si au moins 2 équipes ont le même résultat.
+  TP.guessClubs = (state) => {
+    const base = (n) => String(n).replace(/\s*\(.*?\)\s*$/, '').replace(/(?:[\s\-_/]+(?:\d{1,2}|[A-Da-d]|I{1,3}|IV|U\d{1,2}|[ée]quipe\s*\d+|n°\s*\d+))+\s*$/i, '').trim();
+    const by = {}; state.teams.forEach((t) => { const b = base(t.name), k = TP.normKey(b); if (k) (by[k] = by[k] || []).push({ t, b }); });
+    let n = 0; Object.values(by).forEach((l) => { if (l.length >= 2) l.forEach((o) => { if (!o.t.club) { o.t.club = o.b.slice(0, 40); n++; } }); });
+    return n;
+  };
+  // Analyse d'un tableau collé / fichier CSV : Équipe ; Club ; Niveau ; Logo(https://…) — avec ou sans ligne d'en-tête, séparateur ; tabulation ou virgule.
+  TP.parseTeamTable = (txt) => {
+    const lines = String(txt || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim());
+    if (!lines.length) return [];
+    const sepOf = (l) => (l.includes(';') ? ';' : l.includes('\t') ? '\t' : null);
+    const cut = (l, sep) => { const out = []; let cur = '', q = false; for (const ch of l) { if (ch === '"') q = !q; else if (ch === sep && !q) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out.map((x) => x.trim().replace(/^["']|["']$/g, '').trim()); };
+    let sep = sepOf(lines[0]) || sepOf(lines.find((l) => sepOf(l)) || '');
+    const head = (lines[0] || '').toLowerCase();
+    const isHead = /(^|[;\t,])\s*"?(équipes?|equipes?|teams?|nom|name|clubs?|niveau|level|logo)"?\s*([;\t,]|$)/.test(head) && !/https?:\/\//.test(head);
+    if (!sep && isHead && (head.match(/,/g) || []).length >= 1) sep = ',';
+    let cols = { name: 0, club: 1, level: 2, logo: 3 };
+    if (isHead && sep) {
+      const h = cut(lines[0], sep).map((x) => TP.normKey(x)); const find = (re) => h.findIndex((x) => re.test(x));
+      cols = { name: Math.max(0, find(/^(equipes?|teams?|nom|name)/)), club: find(/^clubs?/), level: find(/^(niveau|level|serie|seed|classement)/), logo: find(/^(logo|image|blason|ecusson|url)/) };
+    } else if (!sep) {
+      cols = { name: 0, club: -1, level: -1, logo: -1 };
+    }
+    const out = [], seen = new Set();
+    lines.slice(isHead ? 1 : 0).forEach((l) => {
+      if (!sep) { // ancien format : une équipe par ligne, ou plusieurs séparées par des virgules
+        l.replace(/^\d+\s*[.)\-–]\s+/, '').split(/\s*,\s*(?=[^\d])/).forEach((x) => { x = x.trim().replace(/^["']|["']$/g, '').slice(0, 40); if (x && !seen.has(x.toLowerCase())) { seen.add(x.toLowerCase()); out.push({ name: x }); } });
+        return;
+      }
+      const c = cut(l, sep), g = (i) => (i >= 0 && i < c.length ? c[i] : '');
+      const name = g(cols.name).replace(/^\d+\s*[.)\-–]\s+/, '').slice(0, 40); if (!name || seen.has(name.toLowerCase())) return; seen.add(name.toLowerCase());
+      const o = { name }; const club = g(cols.club).slice(0, 40); if (club) o.club = club;
+      const lv = TP.parseLevel(g(cols.level)); if (lv) o.seed = lv;
+      const lg = g(cols.logo); if (lg && /^https:\/\/\S+$/.test(lg) && TP.safeLogo(lg)) o.logo = lg;
+      out.push(o);
+    });
+    return out;
   };
   TP.parsePlayers = (text) => String(text || '').split(/[\n;]+/).map((l) => l.trim()).filter(Boolean).slice(0, 40).map((l) => {
     const m = /^(\d{1,3})\s*[-.:)]?\s+(.+)$/.exec(l);
@@ -365,22 +429,81 @@
     return rounds;
   };
 
-  TP.makeGroups = (state) => {
-    const S = state.settings;
-    const G = S.format === 'league' ? 1 : Math.max(1, S.nbGroups | 0);
+  // Tirage des poules : renvoie { groups: [[idEquipe…]…], conflicts } sans modifier l'état.
+  //  - « random »  : au hasard, mais deux équipes d'un même club ne vont pas dans la même poule (tant que c'est possible)
+  //  - « seeded »  : par niveau (serpent : les meilleurs dans des poules différentes), clubs séparés à niveau égal
+  //  - « manual »  : poules saisies à la main (champ « group » de chaque équipe)
+  TP.drawGroups = (state) => {
+    const S = state.settings, G = S.format === 'league' ? 1 : Math.max(1, S.nbGroups | 0), teams = state.teams, n = teams.length;
+    const split = S.clubSplit !== false;
     const groups = Array.from({ length: G }, () => []);
+    const ck = (t) => (split ? TP.clubKey(t) : '');
+    const cnt = Array.from({ length: G }, () => ({}));
+    const put = (g, t) => { groups[g].push(t.id); const k = ck(t); if (k) cnt[g][k] = (cnt[g][k] || 0) + 1; };
+    const same = (g, t) => { const k = ck(t); return k ? cnt[g][k] || 0 : 0; };
+    const cap = Array.from({ length: G }, (_, g) => Math.floor(n / G) + (g < n % G ? 1 : 0));
+    const conflictsOf = (gs) => { let c = 0; gs.forEach((ids) => { const m = {}; ids.forEach((id) => { const k = ck(TP.team(state, id)); if (k) m[k] = (m[k] || 0) + 1; }); Object.values(m).forEach((v) => { c += v * (v - 1) / 2; }); }); return c; };
+    // petite réparation : échanger deux équipes de poules différentes (de même niveau en mode « niveau ») tant que cela réduit les conflits de clubs
+    const repair = () => {
+      const lvl = (id) => (S.groupMode === 'seeded' ? (TP.team(state, id).seed | 0) : 0);
+      let cur = conflictsOf(groups);
+      for (let it = 0; it < 4000 && cur > 0 && G > 1; it++) {
+        const g1 = Math.floor(Math.random() * G); let g2 = Math.floor(Math.random() * (G - 1)); if (g2 >= g1) g2++;
+        if (!groups[g1].length || !groups[g2].length) continue;
+        const i = Math.floor(Math.random() * groups[g1].length), j = Math.floor(Math.random() * groups[g2].length);
+        const a = groups[g1][i], b = groups[g2][j]; if (lvl(a) !== lvl(b)) continue;
+        groups[g1][i] = b; groups[g2][j] = a; const c = conflictsOf(groups);
+        if (c <= cur) cur = c; else { groups[g1][i] = a; groups[g2][j] = b; }
+      }
+    };
     if (S.groupMode === 'manual') {
-      state.teams.forEach((t) => groups[Math.min(G - 1, Math.max(0, t.group | 0))].push(t.id));
+      teams.forEach((t) => groups[Math.min(G - 1, Math.max(0, t.group | 0))].push(t.id));
     } else if (S.groupMode === 'seeded') {
-      const sorted = state.teams.map((t, i) => ({ t, i })).sort((x, y) => (x.t.seed > 0 ? x.t.seed : 9999) - (y.t.seed > 0 ? y.t.seed : 9999) || x.i - y.i);
-      sorted.forEach((o, i) => { const row = Math.floor(i / G); let col = i % G; if (row % 2) col = G - 1 - col; groups[col].push(o.t.id); });
+      // niveau croissant (1 = meilleur) ; à niveau égal, ordre aléatoire ; les équipes sans niveau passent après
+      const sorted = shuffle(teams.slice()).sort((x, y) => (x.seed > 0 ? x.seed : 9999) - (y.seed > 0 ? y.seed : 9999));
+      for (let r = 0; r * G < n; r++) {
+        const row = sorted.slice(r * G, (r + 1) * G), order = Array.from({ length: G }, (_, i) => (r % 2 ? G - 1 - i : i));
+        const free = order.filter((g) => groups[g].length < cap[g]);
+        // les équipes de gros clubs d'abord : elles choisissent leur poule en premier
+        const size = {}; row.forEach((t) => { const k = ck(t); if (k) size[k] = (size[k] || 0) + 1; });
+        const todo = row.map((t, i) => ({ t, i })).sort((a, b) => (size[ck(b.t)] || 0) - (size[ck(a.t)] || 0) || a.i - b.i);
+        const used = new Set();
+        todo.forEach(({ t, i }) => {
+          const cand = free.filter((g) => !used.has(g)); if (!cand.length) return;
+          let best = cand[0], bs = same(best, t) * 100 + (cand.indexOf(best) === i ? 0 : 1);
+          cand.forEach((g) => { const sc = same(g, t) * 100 + (g === order[i] ? 0 : 1) + cand.indexOf(g) * 0.01; if (sc < bs) { bs = sc; best = g; } });
+          used.add(best); put(best, t);
+        });
+        row.forEach((t) => { if (!groups.some((l) => l.includes(t.id))) { const g = groups.findIndex((l, gi) => l.length < cap[gi]); put(g < 0 ? 0 : g, t); } });
+      }
     } else {
-      shuffle(state.teams.map((t) => t.id)).forEach((id, i) => groups[i % G].push(id));
+      const size = {}; teams.forEach((t) => { const k = ck(t); if (k) size[k] = (size[k] || 0) + 1; });
+      const todo = shuffle(teams.slice()).sort((a, b) => (size[ck(b)] || 0) - (size[ck(a)] || 0));
+      todo.forEach((t) => {
+        const cand = groups.map((_, g) => g).filter((g) => groups[g].length < cap[g]);
+        const best = Math.min(...cand.map((g) => same(g, t) * 1000 + groups[g].length));
+        const ok = cand.filter((g) => same(g, t) * 1000 + groups[g].length === best);
+        put(ok[Math.floor(Math.random() * ok.length)], t);
+      });
     }
+    if (S.groupMode !== 'manual') repair();
+    return { groups, conflicts: conflictsOf(groups) };
+  };
+  TP.makeGroups = (state) => {
+    const S = state.settings, G = S.format === 'league' ? 1 : Math.max(1, S.nbGroups | 0);
+    const { groups } = TP.drawGroups(state);
     state.groups = groups.map((tids, i) => ({
       name: G === 1 ? (S.format === 'league' ? 'Championnat' : 'Poule unique') : 'Poule ' + (S.groupNames === 'numbers' ? i + 1 : String.fromCharCode(65 + i)),
       teams: tids,
     }));
+  };
+  // Équipes d'un même club réunies dans la même poule : [{ club, group, teams:[noms] }]
+  TP.clubConflicts = (state, groupsIds) => {
+    const S = state.settings, G = S.format === 'league' ? 1 : Math.max(1, S.nbGroups | 0), out = [];
+    let gs = groupsIds;
+    if (!gs) { if (S.groupMode === 'manual') { gs = Array.from({ length: G }, () => []); state.teams.forEach((t) => gs[Math.min(G - 1, Math.max(0, t.group | 0))].push(t.id)); } else gs = (state.groups || []).map((g) => g.teams); }
+    gs.forEach((ids, gi) => { const by = {}; ids.forEach((id) => { const t = TP.team(state, id), k = TP.clubKey(t); if (k) (by[k] = by[k] || []).push(t); }); Object.values(by).forEach((l) => { if (l.length > 1) out.push({ club: l[0].club, group: G === 1 ? 1 : gi + 1, groupName: (state.groups && state.groups[gi] && state.groups[gi].name) || ('Poule ' + String.fromCharCode(65 + gi)), teams: l.map((t) => t.name) }); }); });
+    return out;
   };
 
   TP.validateStart = (state) => {

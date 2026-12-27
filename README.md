@@ -205,3 +205,19 @@ La **durée d'un match** est celle du programme (Paramètres → Planning) et el
 - **Serveur maintenu éveillé** : tant qu'un tournoi est en cours (démarré, ni terminé ni clôturé, modifié il y a moins de 14 h), le serveur s'appelle lui-même toutes les 5 min (`RENDER_EXTERNAL_URL`, fourni par Render ; sinon `KEEPALIVE_URL`). Il s'arrête de lui-même à la fin. Les écrans animateur et affichage envoient aussi un signal toutes les 4 min. Visible dans la carte « Sauvegarde GitHub » de l'accueil.
 - **Planning visuel** : les lignes libres suivent la durée de chaque créneau (5 / 10 / 15 min…).
 - **Prévision de fin** : plus de « retard 447 min » quand le programme n'est pas celui du jour (date différente, ou rien démarré avec plus de 3 h d'écart).
+
+## v9.12 — Poules (clubs, niveaux, manuel) et import avec logos
+
+- Chaque équipe a un **Club** et un **Niveau** (1 = le plus fort ; une lettre A, B… est aussi comprise à l'import).
+- Réglage « Répartition des équipes » : **tirage au sort** (deux équipes du même club ne sont pas dans la même poule, dans la mesure du possible, avec une petite réparation par échanges), **par niveau** (serpent, clubs séparés à niveau égal) ou **manuelle** (avertissement si un club est en double, bouton « Pré-remplir » pour partir d'un tirage et ajuster).
+- Import : tableau `Équipe ; Club ; Niveau ; Logo(https://…)` (avec ou sans en-tête, `;` tabulation ou virgule) ; **logos en plusieurs images** associés par le nom de fichier (équipe ou club) ; « Logos en lot » pour les équipes déjà créées ; « Déduire les clubs des noms » (FC Lyon 1 / FC Lyon 2 → FC Lyon).
+- L'inscription publique demande aussi le club (facultatif).
+
+## v9.13 — Bibliothèque de clubs et recherche de logos
+
+- **Moteur de recherche à la saisie** : onglet Équipes (« Chercher un club ou saisir une équipe »), colonne Club et page d'inscription publique. Choisir un club remplit le nom, le club et le logo ; un deuxième choix du même club crée « … 2 ».
+- **Logo manquant** : touchez 🛡️ à côté de l'équipe → chercher sur internet, copier l'image, coller (Ctrl+V ou bouton). Le logo peut être gardé dans la bibliothèque : il ressort ensuite dans tous les tournois.
+- **📚 Parcourir la bibliothèque** : filtres département / logo, ajout de clubs, import du fichier `clubs.json`, envoi de plusieurs logos. **✨ Compléter les logos** : pour toutes les équipes déjà saisies ; l'import de liste en profite aussi.
+- Inscription publique : un logo collé n'apparaît qu'après votre validation (onglet Demandes). Si les inscriptions sont acceptées automatiquement, seuls les logos de la bibliothèque sont utilisés.
+- Fichiers : `clubs.js` (liste livrée), `clubs-ui.js` (recherche), `clubs_perso.json` (vos ajouts, créé dans `DATA_DIR`, sauvegardé avec les tournois sur le dépôt GitHub privé). Sans disque permanent ni dépôt de sauvegarde, vos ajouts sont perdus au redémarrage de Render.
+- Les logos appartiennent aux clubs : demandez leur accord avant une utilisation commerciale.

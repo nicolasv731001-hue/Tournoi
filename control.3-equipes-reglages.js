@@ -5,13 +5,16 @@
   function tabTeams() {
     const lock = started(), x = S.settings, manual = x.groupMode === 'manual' && (x.format === 'groups' || x.format === 'league') && !lock;
     const G = x.format === 'league' ? 1 : x.nbGroups;
-    const rows = S.teams.map((t, i) => `<div class="trow"><input type="color" data-p="teams.${i}.color" data-t="str" value="${esc(TP.safeColor(t.color))}"><input type="text" data-p="teams.${i}.name" data-t="str" data-h="tname" value="${esc(t.name)}" maxlength="40"><input class="shortc" type="text" data-p="teams.${i}.short" data-t="str" data-h="upper" value="${esc(t.short)}" maxlength="4" title="Code court"><input type="number" min="0" max="99" data-p="teams.${i}.seed" data-t="int" value="${t.seed || ''}" placeholder="–" title="Tête de série (1 = meilleure)">${manual ? `<select data-p="teams.${i}.group" data-t="int">${Array.from({ length: G }, (_, g) => `<option value="${g}" ${(t.group | 0) === g ? 'selected' : ''}>Poule ${String.fromCharCode(65 + g)}</option>`).join('')}</select>` : '<span></span>'}<button class="btn sm ghost" data-a="delTeam" data-id="${t.id}" ${lock ? 'disabled title="Impossible après le lancement"' : ''}>✕</button></div>`).join('');
-    return `<h2 class="sec">👥 Équipes <small class="mut">${S.teams.length} inscrite(s)</small></h2>
+    const rows = S.teams.map((t, i) => `<div class="trow"><div class="tcl"><button class="lgb" data-a="logoPick" data-id="${t.id}" title="Logo : chercher, coller ou choisir" aria-label="Logo de ${esc(t.name)}">${TP.safeLogo(t.logo) ? `<img src="${esc(TP.safeLogo(t.logo))}" alt="">` : '🛡️'}</button><input type="color" data-p="teams.${i}.color" data-t="str" value="${esc(TP.safeColor(t.color))}"></div><input type="text" data-p="teams.${i}.name" data-t="str" data-h="tname" value="${esc(t.name)}" maxlength="40"><input type="text" class="clubc" data-p="teams.${i}.club" data-t="str" value="${esc(t.club || '')}" maxlength="40" placeholder="Club" data-clubf="${t.id}" autocomplete="off" title="Club (deux équipes du même club ne seront pas mises dans la même poule)"><input class="shortc" type="text" data-p="teams.${i}.short" data-t="str" data-h="upper" value="${esc(t.short)}" maxlength="4" title="Code court"><input type="number" min="0" max="99" data-p="teams.${i}.seed" data-t="int" value="${t.seed || ''}" placeholder="–" title="Niveau (1 = le plus fort, 2, 3…)">${manual ? `<select data-p="teams.${i}.group" data-t="int">${Array.from({ length: G }, (_, g) => `<option value="${g}" ${(t.group | 0) === g ? 'selected' : ''}>Poule ${String.fromCharCode(65 + g)}</option>`).join('')}</select>` : '<span></span>'}<button class="btn sm ghost" data-a="delTeam" data-id="${t.id}" ${lock ? 'disabled title="Impossible après le lancement"' : ''}>✕</button></div>`).join('');
+    const cf = TP.clubConflicts ? (manual ? TP.clubConflicts(S) : []) : [];
+    const manualBar = manual ? `<div class="card" style="margin-bottom:1em"><div class="row" style="gap:.4rem;flex-wrap:wrap;align-items:center"><b>✋ Poules à la main</b><span class="mut">Choisissez la poule de chaque équipe dans la dernière colonne.</span></div><div class="row" style="gap:.4rem;flex-wrap:wrap;margin-top:.5em;align-items:center"><select id="fmMode" style="max-width:15em"><option value="random">Pré-remplir au hasard (clubs séparés)</option><option value="seeded">Pré-remplir par niveau (serpent)</option></select><button class="btn sm" data-a="fillManual">Pré-remplir</button></div>${cf.length ? `<div class="lockn" style="margin-top:.6em;border-radius:10px">⚠️ Même club dans la même poule : ${cf.map((c) => `${esc(c.club)} (${c.teams.map(esc).join(', ')}) → ${esc(c.groupName)}`).join(' · ')}</div>` : (S.teams.some((t) => t.club) ? '<div class="mut" style="margin-top:.5em">✓ Aucun club en double dans une poule.</div>' : '')}</div>` : '';
+    return `${manualBar}<h2 class="sec">👥 Équipes <small class="mut">${S.teams.length} inscrite(s)</small></h2>
     ${lock ? '<div class="lockn" style="border-radius:10px;margin-bottom:.8em">Le tournoi est lancé : vous pouvez renommer les équipes et changer leurs couleurs, mais plus en ajouter ni en retirer. Pour repartir de zéro : onglet Données → Réinitialiser.</div>' : ''}
-    ${lock ? '' : `<div class="card"><div class="row nw"><input type="text" id="newTeam" placeholder="Nom de l’équipe puis Entrée" maxlength="40" autocomplete="off"><button class="btn pri" data-a="addTeam">+ Ajouter</button></div>
-      <details style="margin-top:.7em"><summary class="mut" style="cursor:pointer">Importer une liste d’équipes (coller, fichier, photo)</summary><div class="row" style="gap:.4rem;flex-wrap:wrap;margin:.5em 0"><label class="btn sm" style="cursor:pointer">📄 Fichier (.csv, .txt)<input type="file" accept=".csv,.txt,.tsv,text/plain,text/csv" data-impfile hidden></label><label class="btn sm" style="cursor:pointer">📷 Photo d’une liste<input type="file" accept="image/*" data-impphoto hidden></label></div><textarea id="bulk" rows="6" placeholder="Une équipe par ligne (ou séparées par des virgules). Un fichier ou une photo remplit cette zone : vérifiez avant d’ajouter." style="margin:.5em 0"></textarea><button class="btn" data-a="bulkTeams">Ajouter la liste</button></details>
-      <div class="row" style="margin-top:.7em"><button class="btn sm" data-a="demo">+ 8 équipes de démo</button><button class="btn sm" data-a="shuffleSeeds" ${S.teams.length < 2 ? 'disabled' : ''}>🎲 Tirer les têtes de série au sort</button><button class="btn sm ghost" data-a="clearSeeds">Effacer les séries</button></div></div>`}
-    <div class="card" style="margin-top:1em"><div class="trow h"><span></span><span>Équipe</span><span class="shortc">Code</span><span>Série</span><span>${manual ? 'Poule' : ''}</span><span></span></div>${rows || '<div class="empty">Aucune équipe pour l’instant.</div>'}</div>
+    ${lock ? '' : `<div class="card"><div class="row nw"><input type="text" id="newTeam" placeholder="🔎 Chercher un club ou saisir une équipe" maxlength="40" autocomplete="off"><button class="btn pri" data-a="addTeam">+ Ajouter</button></div>
+      <div class="row" style="margin-top:.6em;gap:.4rem;flex-wrap:wrap"><button class="btn sm" data-a="clubLib">📚 Parcourir la bibliothèque</button><button class="btn sm" data-a="clubLogos" ${S.teams.length ? '' : 'disabled'} title="Donne leur logo aux équipes dont le club est dans la bibliothèque">✨ Compléter les logos</button></div>
+      <details style="margin-top:.7em"><summary class="mut" style="cursor:pointer">Importer une liste d’équipes (coller, fichier, photo, logos)</summary><div class="row" style="gap:.4rem;flex-wrap:wrap;margin:.5em 0"><label class="btn sm" style="cursor:pointer">📄 Fichier (.csv, .txt)<input type="file" accept=".csv,.txt,.tsv,text/plain,text/csv" data-impfile hidden></label><label class="btn sm" style="cursor:pointer">🖼 Logos (plusieurs images)<input type="file" accept="image/*" multiple data-implogos hidden></label><label class="btn sm" style="cursor:pointer">📷 Photo d’une liste<input type="file" accept="image/*" data-impphoto hidden></label></div><textarea id="bulk" rows="6" placeholder="Une équipe par ligne, ou un tableau : Équipe ; Club ; Niveau ; Logo (https://…)&#10;Exemple : FC Lyon 1 ; FC Lyon ; 1 ; https://site.fr/logo.png&#10;Les logos : bouton « Logos », fichiers nommés comme l’équipe ou le club (ex. FC-Lyon.png)." style="margin:.5em 0"></textarea><div id="impLogos" class="mut" style="font-size:.85em;margin-bottom:.4em"></div><button class="btn" data-a="bulkTeams">Ajouter la liste</button></details>
+      <div class="row" style="margin-top:.7em"><button class="btn sm" data-a="demo">+ 8 équipes de démo</button><button class="btn sm" data-a="shuffleSeeds" ${S.teams.length < 2 ? 'disabled' : ''}>🎲 Tirer les niveaux au sort</button><button class="btn sm ghost" data-a="clearSeeds">Effacer les niveaux</button><button class="btn sm" data-a="guessClubs" title="Ex. « FC Lyon 1 » et « FC Lyon 2 » → club « FC Lyon »">🏷 Déduire les clubs des noms</button><label class="btn sm" style="cursor:pointer" title="Fichiers nommés comme l’équipe ou le club">🖼 Logos en lot<input type="file" accept="image/*" multiple data-logobatch hidden></label></div></div>`}
+    <div class="card" style="margin-top:1em"><div class="trow h"><span></span><span>Équipe</span><span>Club</span><span class="shortc">Code</span><span>Niveau</span><span>${manual ? 'Poule' : ''}</span><span></span></div>${rows || '<div class="empty">Aucune équipe pour l’instant.</div>'}</div>
     ${S.teams.length ? checkinCard() : ''}
     ${S.teams.length ? `<h2 class="sec">🧑‍🤝‍🧑 Joueurs <small class="mut">un par ligne : « 10 Nom » — ajoutez (G) pour un gardien : « 1 Paul (G) »</small></h2><div class="grid g2">${S.teams.map((t) => `<div class="card"><h3>${UI.tm(S, t.id)}</h3>${logoCtl(t)}<textarea data-pl="${t.id}" rows="5" placeholder="10 Martin&#10;7 Durand">${esc((t.players || []).map((p) => (p.num != null ? p.num + ' ' : '') + p.name + (p.gk ? ' (G)' : '')).join('\n'))}</textarea>${S.settings.suspensions && started() ? (TP.suspensions(S, t.id, null).length ? `<small style="color:var(--bad)">Suspendus : ${TP.suspensions(S, t.id, null).map((x) => esc(x.name)).join(', ')}</small>` : '') : ''}</div>`).join('')}</div>` : ''}`;
   }
@@ -36,7 +39,17 @@
     const t = e.target; if (!t.dataset) return;
     if (t.dataset.impfile != null && t.files[0]) {
       const f = t.files[0]; if (f.size > 500000) return UI.toast('Fichier trop gros', 'warn');
-      const txt = await f.text(); const l = parseTeamList(txt); $('#bulk').value = l.join('\n'); UI.toast(`${l.length} équipe(s) lues : vérifiez puis cliquez sur « Ajouter la liste »`, 'ok', 5000); t.value = '';
+      const txt = await f.text(); const l = TP.parseTeamTable(txt); $('#bulk').value = txt.trim(); UI.toast(`${l.length} équipe(s) lues${l.some((x) => x.club) ? ' avec club' : ''}${l.some((x) => x.logo) ? ' et logo' : ''} : vérifiez puis cliquez sur « Ajouter la liste »`, 'ok', 5000); t.value = '';
+    }
+    if (t.dataset.implogos != null && t.files.length) {
+      const n = await readLogos(t.files, pendingLogos); t.value = '';
+      const el = $('#impLogos'); if (el) el.textContent = `${n} logo(s) prêts — associés aux équipes par le nom du fichier au moment de « Ajouter la liste ».`;
+    }
+    if (t.dataset.logobatch != null && t.files.length) {
+      const m = {}; await readLogos(t.files, m); t.value = '';
+      let ok = 0; mutate((s) => s.teams.forEach((tm) => { const lg = m[TP.normKey(tm.name)] || (TP.clubKey(tm) && m[TP.clubKey(tm)]); if (lg) { tm.logo = lg; ok++; } }));
+      const miss = Object.keys(m).length - new Set(S.teams.map((tm) => m[TP.normKey(tm.name)] ? TP.normKey(tm.name) : m[TP.clubKey(tm)] ? TP.clubKey(tm) : '').filter(Boolean)).size;
+      UI.toast(`${ok} équipe(s) ont reçu un logo${miss > 0 ? ` · ${miss} image(s) sans équipe correspondante (le nom du fichier doit ressembler au nom de l’équipe ou du club)` : ''}`, ok ? 'ok' : 'warn', 7000);
     }
     if (t.dataset.impphoto != null && t.files[0]) {
       const f = t.files[0]; UI.toast('Lecture de la photo en cours…', 'info', 4000);
@@ -51,7 +64,7 @@
   });
   function logoCtl(t) {
     const lg = TP.safeLogo(t.logo);
-    return `<div class="row" style="margin-bottom:.5em;flex-wrap:wrap;gap:.4em">${lg ? `<img src="${esc(lg)}" alt="" style="height:2.4em;width:2.4em;object-fit:contain;border-radius:6px;background:#fff2">` : '<span class="mut">Pas de logo</span>'}<label class="btn sm" style="cursor:pointer">🖼 Logo…<input type="file" accept="image/*" data-logo="${t.id}" hidden></label><button class="btn sm ghost" data-a="logoUrl" data-id="${t.id}">🔗 Adresse</button>${lg ? `<button class="btn sm ghost" data-a="logoDel" data-id="${t.id}">✕</button>` : ''}</div>`;
+    return `<div class="row" style="margin-bottom:.5em;flex-wrap:wrap;gap:.4em">${lg ? `<img src="${esc(lg)}" alt="" style="height:2.4em;width:2.4em;object-fit:contain;border-radius:6px;background:#fff2">` : '<span class="mut">Pas de logo</span>'}<label class="btn sm" style="cursor:pointer">🖼 Logo…<input type="file" accept="image/*" data-logo="${t.id}" hidden></label><button class="btn sm" data-a="logoPick" data-id="${t.id}">🔎 Chercher / coller</button><button class="btn sm ghost" data-a="logoUrl" data-id="${t.id}">🔗 Adresse</button>${lg ? `<button class="btn sm ghost" data-a="logoDel" data-id="${t.id}">✕</button>` : ''}</div>`;
   }
   function shrinkLogo(file, base, maxLen) {
     return new Promise((res, rej) => {
@@ -69,6 +82,19 @@
       img.onerror = () => rej(new Error('image')); img.src = u;
     });
   }
+  const pendingLogos = {};
+  // Lit des images, les réduit et les range par « nom de fichier normalisé » (FC-Lyon.png → fclyon)
+  async function readLogos(files, into) {
+    let n = 0;
+    for (const f of Array.from(files).slice(0, 64)) {
+      if (!/^image\//.test(f.type) || f.size > 8e6) continue;
+      try { const d = await shrinkLogo(f, 128, 60000); if (TP.safeLogo(d)) { into[TP.normKey(f.name.replace(/\.[^.]+$/, ''))] = d; n++; } } catch (x) { /* image illisible */ }
+    }
+    return n;
+  }
+  A.guessClubs = () => { let n = 0; mutate((s) => { n = TP.guessClubs(s); }); UI.toast(n ? `${n} club(s) déduits : vérifiez la colonne Club` : 'Rien à déduire (il faut au moins deux équipes au nom proche, ex. « FC Lyon 1 » et « FC Lyon 2 »)', n ? 'ok' : 'info', 5000); };
+  // Manuel : remplit les poules selon le mode choisi (hasard ou niveau, clubs séparés) comme point de départ, à ajuster à la main
+  A.fillManual = () => mutate((s) => { const keep = s.settings.groupMode; s.settings.groupMode = $('#fmMode') && $('#fmMode').value === 'seeded' ? 'seeded' : 'random'; const r = TP.drawGroups(s); s.settings.groupMode = keep; r.groups.forEach((ids, g) => ids.forEach((id) => { TP.team(s, id).group = g; })); });
   A.logoUrl = async (d) => { const v = await ask('Logo de l’équipe', 'Adresse https:// de l’image', ''); if (v == null) return; if (v && !TP.safeLogo(v)) return UI.toast('Adresse invalide (https:// obligatoire)', 'warn'); mutate((s) => { TP.team(s, d.id).logo = v; }); };
   A.logoDel = (d) => mutate((s) => { TP.team(s, d.id).logo = ''; });
   function playersField(el) {
@@ -78,8 +104,114 @@
       t.players = TP.parsePlayers(txt).map((p) => { const o = old.find((x) => x.name.toLowerCase() === p.name.toLowerCase()); if (o) p.id = o.id; return p; });
     });
   }
-  A.addTeam = () => { const i = $('#newTeam'); if (!i) return; const v = i.value.trim(); if (!v) return; const ok = mutate((s) => !!TP.addTeam(s, v)); if (!ok) UI.toast('Nom vide ou déjà utilisé', 'warn'); const n = $('#newTeam'); if (n) { n.value = ''; n.focus(); } };
-  A.bulkTeams = () => { const v = $('#bulk').value.split(/[\n;,]+/).map((x) => x.trim()).filter(Boolean); if (!v.length) return; let n = 0; mutate((s) => v.forEach((x) => { if (TP.addTeam(s, x)) n++; })); UI.toast(`${n} équipe(s) ajoutée(s)`, 'ok'); };
+  /* ---------- Bibliothèque de clubs ---------- */
+  // Saisie au clavier : si le nom correspond à un club connu, son club et son logo suivent (« RC Lens 2 » → RC Lens)
+  async function clubInfo(name, club) { try { await CLUBS.load(); } catch (e) { return {}; } const c = CLUBS.match(name, club); return c ? { club: c.nom, short: TP.clubShort(c.nom), logo: await CLUBS.logoData(c) } : {}; }
+  async function addClub(c) {
+    const logo = await CLUBS.logoData(c), base = c.nom.slice(0, 37).trim(), has = (n) => S.teams.some((t) => t.name.toLowerCase() === n.toLowerCase());
+    let nm = base; for (let i = 2; has(nm); i++) nm = base + ' ' + i;
+    const id = mutate((s) => { const t = TP.addTeam(s, nm, { club: c.nom, logo, short: TP.clubShort(c.nom) }); return t && t.id; });
+    if (id) UI.toast(`${nm} ajoutée${logo ? '' : ' — sans logo : touchez 🛡️ pour le chercher'}`, 'ok', 3500); return id;
+  }
+  async function clubsPost(clubs) {
+    const r = await fetch('/api/clubs', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Token': token }, body: JSON.stringify({ clubs }) }); const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'Erreur'); return j;
+  }
+  document.addEventListener('input', (e) => {
+    const el = e.target; if (el.id === 'newTeam') CLUBS.suggest(el, async (c) => { await addClub(c); const n = $('#newTeam'); if (n) { n.value = ''; n.focus(); } }, el.closest('.row'));
+    else if (el.dataset && el.dataset.clubf) { const id = el.dataset.clubf; CLUBS.suggest(el, async (c) => { const logo = await CLUBS.logoData(c); el.value = c.nom.slice(0, 40); mutate((s) => { const t = TP.team(s, id); if (t) { t.club = c.nom.slice(0, 40); if (logo && !t.logo) t.logo = logo; } }); }, el.closest('.trow')); }
+  });
+  A.clubLogos = async () => {
+    try { await CLUBS.load(true); } catch (e) { return UI.toast('Bibliothèque indisponible', 'warn'); }
+    const todo = []; for (const t of S.teams) if (!t.logo) { const c = CLUBS.match(t.name, t.club), lg = c && await CLUBS.logoData(c); if (lg) todo.push([t.id, lg, c.nom]); }
+    mutate((s) => todo.forEach(([id, lg, nom]) => { const t = TP.team(s, id); if (t && !t.logo) { t.logo = lg; if (!t.club) t.club = nom.slice(0, 40); } }));
+    const rest = S.teams.filter((t) => !t.logo).length; UI.toast(`${todo.length} logo(s) ajouté(s)${rest ? ` · ${rest} équipe(s) encore sans logo : touchez 🛡️ pour le chercher` : ''}`, todo.length ? 'ok' : 'info', 6000);
+  };
+  // Fenêtre « logo » d'une équipe (d.id) ou d'un club de la bibliothèque (d.k)
+  A.logoPick = async (d) => {
+    try { await CLUBS.load(); } catch (e) { /* recherche internet et collage restent possibles */ }
+    const t = d.id ? TP.team(S, d.id) : null, c = d.k ? CLUBS.byKey(d.k) : t && CLUBS.match(t.name, t.club); if (!t && !c) return;
+    const nom = c ? c.nom : (t.club || t.name), cur = t ? TP.safeLogo(t.logo) : c.img; let img = '';
+    const m = modal(`<h3>🛡️ Logo : ${esc(t ? t.name : nom)}</h3><div class="clprev">${cur ? `<img src="${esc(cur)}" alt="Logo actuel">` : '<span class="mut">Pas encore de logo</span>'}</div>
+      ${t ? '<label class="f">Dans la bibliothèque</label><input type="text" id="lpQ" placeholder="Chercher un club…" autocomplete="off"><div class="clres" id="lpR"></div>' : ''}
+      <label class="f" style="margin-top:.8em">Sur internet ou sur l’appareil</label>${CLUBS.logoBox(nom, c ? c.dep : '')}
+      <label class="sw" ${t ? '' : 'hidden'}><input type="checkbox" id="lpK" checked><span>Garder un logo collé dans ma bibliothèque (pour « ${esc(nom)} »)</span></label>
+      <div class="acts">${t && cur ? '<button class="btn ghost" id="lpDel">Retirer le logo</button>' : ''}<button class="btn ghost" data-a="closeModal">Fermer</button><button class="btn pri" id="lpOk" disabled>Utiliser ce logo</button></div>`);
+    const back = () => { closeModal(); if (d.lib) A.clubLib(); };
+    const setTeam = (lg) => mutate((s) => { const x = TP.team(s, d.id); if (x) x.logo = lg; });
+    CLUBS.wireLogo(m, (v) => { img = v; m.querySelector('.clprev').innerHTML = `<img src="${esc(v)}" alt="Nouveau logo">`; m.querySelector('#lpOk').disabled = false; });
+    m.querySelector('#lpOk').onclick = async () => {
+      if (!img) return; const keep = !t || m.querySelector('#lpK').checked; if (t) setTeam(img);
+      if (keep) try { await clubsPost([{ nom, dep: c ? c.dep : '', niv: c ? c.niv : '', ville: c ? c.ville : '', logo: img }]); await CLUBS.load(true); UI.toast('Logo enregistré dans la bibliothèque', 'ok'); } catch (x) { UI.toast((t ? 'Logo mis sur l’équipe, mais pas gardé dans la bibliothèque : ' : '') + x.message, 'warn', 6000); if (!t) return; }
+      back();
+    };
+    if (m.querySelector('#lpDel')) m.querySelector('#lpDel').onclick = () => { setTeam(''); back(); };
+    if (t) {
+      const q = m.querySelector('#lpQ'), res = m.querySelector('#lpR');
+      const show = (v) => { const r = v ? CLUBS.search(v, { logo: 1 }) : c && c.img ? [c] : []; res.innerHTML = r.slice(0, 6).map((x) => CLUBS.row(x)).join('') || (v ? '<small class="mut">Aucun logo dans la bibliothèque pour cette recherche.</small>' : ''); };
+      q.oninput = () => show(q.value.trim()); show('');
+      res.onclick = async (e) => { const b = e.target.closest('[data-clk]'); if (!b) return; const lg = await CLUBS.logoData(CLUBS.byKey(b.dataset.clk)); if (!lg) return UI.toast('Logo indisponible', 'warn'); setTeam(lg); back(); };
+    }
+  };
+  const lib = { q: '', dep: '', lg: '', n: 40 };
+  A.clubLib = async () => {
+    try { await CLUBS.load(true); } catch (e) { return UI.toast('Bibliothèque indisponible (connexion ?)', 'warn'); }
+    const all = CLUBS.all(), deps = [...new Set(all.map((c) => c.dep).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr')), lock = started();
+    const m = modal(`<h3>📚 Bibliothèque de clubs</h3><p class="mut" id="clN" style="margin-bottom:.5em"></p>
+      <input type="text" id="clQ" placeholder="🔎 Nom du club ou ville" autocomplete="off" value="${esc(lib.q)}"><div class="row nw" style="margin:.5em 0"><select id="clD" aria-label="Département"><option value="">Tous les départements</option>${deps.map((x) => `<option ${x === lib.dep ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select><select id="clL" aria-label="Logo"><option value="">Avec ou sans logo</option><option value="logo" ${lib.lg === 'logo' ? 'selected' : ''}>Avec logo</option><option value="nologo" ${lib.lg === 'nologo' ? 'selected' : ''}>Sans logo</option></select></div>
+      <div class="clres" id="clR"></div>
+      <details style="margin-top:.8em"><summary class="mut" style="cursor:pointer">Ajouter des clubs ou des logos à la bibliothèque</summary><div class="row nw" style="margin:.5em 0"><input type="text" id="clNew" placeholder="Nom du club" maxlength="60"><input type="text" id="clNewD" placeholder="Département" maxlength="40" list="clDl"><datalist id="clDl">${deps.map((x) => `<option value="${esc(x)}">`).join('')}</datalist><button class="btn" id="clAdd">Ajouter</button></div>
+      <div class="row" style="flex-wrap:wrap;gap:.4rem"><label class="btn sm" style="cursor:pointer">📄 Importer clubs.json<input type="file" accept=".json,application/json" id="clJ" hidden></label><label class="btn sm" style="cursor:pointer">🖼 Plusieurs logos<input type="file" accept="image/*" multiple id="clI" hidden></label></div><small class="mut">Plusieurs logos : chaque image porte le nom du club (RC-Lens.png).</small></details>
+      <div class="acts"><button class="btn pri" data-a="closeModal">Terminé</button></div>`);
+    const g = (i) => m.querySelector(i);
+    const inT = (c) => S.teams.filter((t) => t.club && TP.clubNorm(t.club) === TP.clubNorm(c.nom.slice(0, 40))).length;
+    const show = () => {
+      const r = CLUBS.search(lib.q, { dep: lib.dep, logo: lib.lg === 'logo', nologo: lib.lg === 'nologo' }), a = CLUBS.all();
+      g('#clN').textContent = `${a.length} clubs, dont ${a.filter((c) => c.img).length} avec logo${lock ? '' : ' — touchez un club pour l’ajouter au tournoi'}`;
+      g('#clR').innerHTML = r.slice(0, lib.n).map((c) => CLUBS.row(c, (x) => { const k = inT(x); return `${k ? `<span class="chip">✓ ${k}</span>` : ''}<button type="button" class="btn sm" data-cllg="${esc(x.k)}">${x.img ? '🖼' : '🔎 Logo'}</button>${x.id && !x.base ? `<button type="button" class="btn sm ghost" data-cldel="${x.id}" aria-label="Retirer ${esc(x.nom)} de la bibliothèque">✕</button>` : ''}`; })).join('') + (r.length > lib.n ? `<button type="button" class="btn sm" data-clmore>Afficher plus (${r.length - lib.n})</button>` : '') || '<div class="empty">Aucun club trouvé : ajoutez-le ci-dessous.</div>';
+    };
+    const upd = () => { lib.q = g('#clQ').value.trim(); lib.dep = g('#clD').value; lib.lg = g('#clL').value; lib.n = 40; show(); };
+    g('#clQ').oninput = upd; g('#clD').onchange = upd; g('#clL').onchange = upd; show();
+    g('#clR').onclick = async (e) => {
+      const p = e.target.closest('[data-clk]'), l = e.target.closest('[data-cllg]'), x = e.target.closest('[data-cldel]');
+      if (e.target.closest('[data-clmore]')) { lib.n += 100; return show(); }
+      if (l) return A.logoPick({ k: l.dataset.cllg, lib: 1 });
+      if (x) { if (!confirm('Retirer ce club de la bibliothèque ?')) return; const r = await fetch('/api/clubs/del', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Token': token }, body: JSON.stringify({ id: x.dataset.cldel }) }); if (!r.ok) return UI.toast('Retrait impossible', 'bad'); await CLUBS.load(true); return show(); }
+      if (p) { if (lock) return UI.toast('Le tournoi est lancé : impossible d’ajouter une équipe', 'warn'); await addClub(CLUBS.byKey(p.dataset.clk)); show(); }
+    };
+    const push = async (l) => { let n = 0, part = [], sz = 0; const send = async () => { if (part.length) n += (await clubsPost(part)).saved; part = []; sz = 0; }; for (const x of l) { const k = JSON.stringify(x).length; if (sz + k > 1.5e6 || part.length >= 1000) await send(); part.push(x); sz += k; } await send(); await CLUBS.load(true); show(); return n; };
+    g('#clAdd').onclick = async () => { const nom = g('#clNew').value.trim(); if (nom.length < 2) return UI.toast('Indiquez le nom du club', 'warn'); try { await push([{ nom, dep: g('#clNewD').value.trim() }]); g('#clNew').value = ''; g('#clQ').value = nom; g('#clD').value = ''; g('#clL').value = ''; upd(); UI.toast('Club ajouté à la bibliothèque', 'ok'); } catch (x) { UI.toast(x.message, 'bad'); } };
+    g('#clJ').onchange = async (e) => {
+      const f = e.target.files[0]; e.target.value = ''; if (!f) return; if (f.size > 60e6) return UI.toast('Fichier trop gros', 'warn');
+      let l; try { l = JSON.parse(await f.text()); if (!Array.isArray(l)) throw 0; } catch (x) { return UI.toast('Ce fichier n’est pas une bibliothèque de clubs', 'warn'); }
+      UI.toast('Import en cours…', 'info', 3000);
+      const have = new Map(CLUBS.all().map((c) => [c.k, c])), out = []; let ko = 0;
+      for (const x of l) {
+        if (!x || typeof x.nom !== 'string' || !x.nom.trim()) continue; const opale = x.niveau === 'District Côte d\'Opale', dep = String(x.departement || (opale ? 'Côte d\'Opale' : ''));
+        const o = have.get(TP.clubNorm(x.nom) + '|' + TP.clubNorm(dep)); let logo = '';
+        if ((!o || !o.img) && /^data:image\/(png|jpeg|webp|gif);base64,/.test(x.logo || '')) try { logo = await CLUBS.shrink(await (await fetch(x.logo)).blob()); } catch (z) { ko++; }
+        if (!o || logo) out.push({ nom: x.nom, dep, ville: x.ville || '', niv: opale ? 'Régional ou district' : x.niveau || '', logo });
+      }
+      try { const n = await push(out); UI.toast(`${n} club(s) ajoutés ou complétés${ko ? ` · ${ko} image(s) illisible(s)` : ''}`, 'ok', 6000); } catch (x) { UI.toast(x.message, 'bad', 6000); }
+    };
+    g('#clI').onchange = async (e) => {
+      const out = [], non = []; for (const f of [...e.target.files].slice(0, 300)) { const nm = f.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' '), c = CLUBS.match(nm); if (!c) { non.push(f.name); continue; } try { out.push({ nom: c.nom, dep: c.dep, niv: c.niv, ville: c.ville, logo: await CLUBS.shrink(f) }); } catch (x) { non.push(f.name); } }
+      e.target.value = ''; try { const n = await push(out); UI.toast(`${n} logo(s) enregistrés${non.length ? ` · ${non.length} sans club correspondant : ${non.slice(0, 3).join(', ')}` : ''}`, n ? 'ok' : 'warn', 8000); } catch (x) { UI.toast(x.message, 'bad', 6000); }
+    };
+  };
+  A.addTeam = async () => { const i = $('#newTeam'); if (!i) return; const v = i.value.trim(); if (!v || A._adding) return; A._adding = 1; let info = {}; try { info = await clubInfo(v); } finally { A._adding = 0; } const ok = mutate((s) => !!TP.addTeam(s, v, info)); if (!ok) UI.toast('Nom vide ou déjà utilisé', 'warn'); const n = $('#newTeam'); if (n) { n.value = ''; n.focus(); } };
+  A.bulkTeams = async () => {
+    const rows = TP.parseTeamTable($('#bulk').value); if (!rows.length) return;
+    const known = []; for (const r of rows) known.push(await clubInfo(r.name, r.club));
+    let n = 0, lg = 0, cl = 0;
+    mutate((s) => rows.forEach((r, ri) => {
+      const logo = r.logo || pendingLogos[TP.normKey(r.name)] || (r.club && pendingLogos[TP.normKey(r.club)]) || known[ri].logo || '';
+      const t = TP.addTeam(s, r.name, { club: r.club || known[ri].club, seed: r.seed, logo });
+      if (t) { n++; if (t.logo) lg++; if (t.club) cl++; }
+    }));
+    Object.keys(pendingLogos).forEach((k) => delete pendingLogos[k]);
+    UI.toast(`${n} équipe(s) ajoutée(s)${lg ? ` · ${lg} logo(s)` : ''}${cl ? ` · ${cl} club(s)` : ''}`, 'ok'); const b = $('#bulk'); if (b) b.value = ''; const el = $('#impLogos'); if (el) el.textContent = '';
+  };
   A.delTeam = (d) => mutate((s) => { s.teams = s.teams.filter((t) => t.id !== d.id); });
   A.shuffleSeeds = () => mutate((s) => TP.shuffle(s.teams.map((t) => t.id)).forEach((id, i) => { TP.team(s, id).seed = i + 1; }));
   A.clearSeeds = () => mutate((s) => s.teams.forEach((t) => { t.seed = 0; }));
@@ -118,7 +250,8 @@
     if (isG || isL) {
       h += sec('grp', '🧩 Poules',
         (isG ? num('settings.nbGroups', 'Nombre de poules', { min: 1, max: 16, dis: L }) : '') +
-        sel('settings.groupMode', 'Répartition des équipes', [['random', 'Tirage au sort'], ['seeded', 'Par têtes de série (serpent)'], ['manual', 'Manuelle (onglet Équipes)']], { dis: L }) +
+        sel('settings.groupMode', 'Répartition des équipes', [['random', 'Tirage au sort (clubs séparés)'], ['seeded', 'Par niveau (serpent)'], ['manual', 'Manuelle (onglet Équipes)']], { dis: L }) +
+        (x.groupMode !== 'manual' ? chk('settings.clubSplit', 'Ne pas mettre deux équipes du même club dans la même poule', { dis: L, h: 'Renseignez le club de chaque équipe (onglet Équipes). Si c’est impossible (trop d’équipes d’un même club), le tirage limite les doublons.' }) : '') +
         sel('settings.groupNames', 'Noms des poules', [['letters', 'Poule A, B, C…'], ['numbers', 'Poule 1, 2, 3…']], { dis: L }) +
         sel('settings.groupLegs', 'Matchs par adversaire', [['1', 'Aller simple'], ['2', 'Aller-retour']], { t: 'int', dis: L }) +
         (isG ? chk('settings.koEnabled', 'Phase finale après les poules', { dis: L }) + (x.koEnabled ? num('settings.qualPerGroup', 'Qualifiés par poule', { min: 1, max: 8 }) + num('settings.wildcards', 'Repêchés (meilleurs suivants)', { min: 0, max: 16, h: 'Les meilleurs classés juste derrière les qualifiés, toutes poules confondues.' }) : '') : ''), noteL);

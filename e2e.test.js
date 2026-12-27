@@ -81,6 +81,24 @@ const step = async (name, fn) => { try { await fn(); n++; console.log('  ✓', n
     if (await p.$('[data-a="delServer"]')) throw new Error('le co-animateur voit « Supprimer »');
     await p.context().close();
   });
+  await step('bibliothèque : chercher un club, l’ajouter avec son logo, coller un logo, le retrouver à l’inscription', async () => {
+    const st = TP.newState({ name: 'Clubs', sport: 'futsal', format: 'groups' }); st.settings.regOpen = true; st.settings.regAuto = false;
+    const c = await post('/api/create', { state: st }, { 'X-Token': tok }); const p = await (await browser.newContext({ viewport: { width: 1100, height: 900 } })).newPage(); watch(p, 'clubs');
+    const get = async () => (await (await fetch(B + '/api/t/' + c.id)).json()).state.teams;
+    const paste = () => p.evaluate(async () => { const k = document.createElement('canvas'); k.width = k.height = 60; const x = k.getContext('2d'); x.fillStyle = '#c00'; x.fillRect(0, 0, 60, 60); const b = await new Promise((r) => k.toBlob(r)); const d = new DataTransfer(); d.items.add(new File([b], 'l.png', { type: 'image/png' })); document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); });
+    await p.goto(B + '/c/' + c.id + '#k=' + c.token); await p.waitForSelector('#hTabs button'); await p.locator('#hTabs button', { hasText: 'Équipes' }).click();
+    await p.fill('#newTeam', 'lens'); await p.locator('.clsug [data-clk]', { hasText: 'RC Lens' }).first().click(); await wait(500);
+    await p.fill('#newTeam', 'rc lens'); await p.locator('.clsug [data-clk]', { hasText: 'RC Lens' }).first().click(); await wait(500);
+    await p.fill('#newTeam', 'AS Cessieu'); await p.press('#newTeam', 'Enter'); await wait(700);
+    let t = await get(); if (t.map((x) => x.name).join() !== 'RC Lens,RC Lens 2,AS Cessieu' || !t[0].logo || !t[1].logo || t[1].club !== 'RC Lens' || t[2].logo) throw new Error('ajout incorrect : ' + t.map((x) => x.name + (x.logo ? '+' : '-')));
+    await p.locator('.trow .lgb').nth(2).click(); await p.waitForSelector('#lpOk'); if (!/AS%20Cessieu/.test(await p.getAttribute('[data-clweb]', 'href'))) throw new Error('lien de recherche');
+    await paste(); await p.waitForSelector('#lpOk:not([disabled])'); await p.click('#lpOk'); await wait(900); t = await get(); if (!t[2].logo) throw new Error('logo collé absent');
+    await p.click('[data-a="clubLib"]'); await p.fill('#clQ', 'cessieu'); await p.waitForSelector('#clR img'); if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '-lib.png' }); await p.click('.modal [data-a="closeModal"]');
+    if (process.env.SHOT) { await p.fill('#newTeam', 'grenoble'); await wait(500); await p.screenshot({ path: process.env.SHOT + '-eq.png' }); }
+    await p.goto(B + '/i/' + c.id); await p.setViewportSize({ width: 390, height: 900 }); await p.waitForSelector('#nm'); await p.fill('#nm', 'cessi'); await p.waitForSelector('.clsug [data-clk] img'); if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '-ins.png' });
+    await p.locator('.clsug [data-clk]').first().click(); if ((await p.inputValue('#nm')) !== 'AS Cessieu 2') throw new Error('nom proposé : ' + (await p.inputValue('#nm'))); await p.waitForSelector('#lgp img');
+    await p.click('#go'); await p.waitForSelector('.msg.ok'); await p.context().close();
+  });
   await step('déconnexion de l’animateur', async () => {
     await pg.goto(B + '/c/' + id); await pg.waitForSelector('[data-a="logout"]'); await pg.click('[data-a="logout"]'); await wait(800);
     if (await pg.evaluate((i) => localStorage.getItem('tp_token_' + i), id)) throw new Error('jeton encore présent');

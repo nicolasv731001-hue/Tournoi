@@ -35,7 +35,7 @@ const su = path.join(__dirname, 'server-unique.js');
     const p = spawn(process.execPath, [su], { env: Object.assign({}, process.env, { PORT: String(port), DATA_DIR: dir }), stdio: 'ignore' });
     await new Promise((r) => setTimeout(r, 1500));
     try {
-      const pages = ['/', '/engine.js', '/control.js', '/ui.js', '/i18n.js', '/app.css', '/sw.js', '/api/health'];
+      const pages = ['/', '/engine.js', '/control.js', '/ui.js', '/i18n.js', '/clubs.js', '/clubs-ui.js', '/api/clubs', '/app.css', '/sw.js', '/api/health'];
       let allOk = true; for (const u of pages) { const r = await fetch('http://127.0.0.1:' + port + u); if (!r.ok) { allOk = false; ko('server-unique.js : ' + u + ' → ' + r.status); } }
       const c1 = await (await fetch('http://127.0.0.1:' + port + '/control.js')).text();
       const parts = files.filter((f) => PART.test(f)).sort((a, b2) => parseInt(a.split('.')[1], 10) - parseInt(b2.split('.')[1], 10));
@@ -54,7 +54,7 @@ const su = path.join(__dirname, 'server-unique.js');
     if (/gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}/.test(t)) bad2.push(f);
   }
   bad2.length ? ko('secret probable dans : ' + bad2.join(', ')) : ok('aucun jeton ni clé privée dans les fichiers');
-  for (const f of ['organisateur.json', 'vapid.json', '.env']) if (files.includes(f)) ko(f + ' ne doit pas être dans le dossier du projet (données secrètes)');
+  for (const f of ['organisateur.json', 'clubs_perso.json', 'vapid.json', '.env']) if (files.includes(f)) ko(f + ' ne doit pas être dans le dossier du projet (données secrètes)');
 
   console.log(bad ? `\n✗ ${bad} problème(s)` : '\n✓ Tout est bon'); process.exit(bad ? 1 : 0);
 })();

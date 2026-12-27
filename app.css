@@ -138,6 +138,7 @@ label.f { display: block; font-size: .82rem; color: var(--mut); font-weight: 600
 
 /* ---------- onglets ---------- */
 .tabs { display: flex; gap: .3em; overflow-x: auto; scrollbar-width: none; }
+.tabs > * { flex: none; }
 .tabs::-webkit-scrollbar { display: none; }
 .tab { background: transparent; border: 0; color: var(--mut); padding: .6em .95em; border-radius: 10px; cursor: pointer; font-weight: 600; white-space: nowrap; display: flex; align-items: center; gap: .4em; }
 .tab:hover { color: var(--tx); background: #ffffff0a; }
@@ -216,3 +217,18 @@ button:focus:not(:focus-visible), a:focus:not(:focus-visible) { outline: none; }
   input[type=checkbox], input[type=radio] { width: 22px; height: 22px; }
   img, video, canvas, svg { max-width: 100%; }
 }
+
+/* ---------- bibliothèque de clubs ---------- */
+.clsug { margin: .4em 0; padding: .3em; border: 1px solid var(--line); border-radius: var(--rs); background: var(--bg2); }
+.clres { max-height: 42vh; overflow: auto; margin-top: .4em; }
+.clrow { display: flex; align-items: center; gap: .4em; border-bottom: 1px solid #ffffff0d; }
+.clpick { flex: 1; min-width: 0; display: flex; align-items: center; gap: .7em; padding: .45em; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; }
+.clpick:hover, .clpick:focus-visible { background: var(--panel2); }
+.clpick img, .clpick .nolg { flex: none; width: 2.4em; height: 2.4em; object-fit: contain; display: grid; place-items: center; font-style: normal; }
+.clpick .nolg { opacity: .35; }
+.clpick span { min-width: 0; } .clpick b { display: block; overflow-wrap: anywhere; line-height: 1.2; } .clpick small { display: block; }
+.clbox { display: flex; flex-wrap: wrap; gap: .4em; padding: .7em; border: 1px dashed var(--line); border-radius: var(--rs); }
+.clbox small, .clbox .msg { flex-basis: 100%; }
+.clbox .btn { white-space: normal; }
+.clprev { min-height: 5.5em; display: grid; place-items: center; margin-bottom: .6em; }
+.clprev img { max-height: 5.5em; max-width: 100%; object-fit: contain; }
